@@ -1,0 +1,477 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { Search, Receipt, ShoppingBag, Plus, Minus, X, ArrowRight, ArrowLeft, CheckCircle2, ChefHat, Flame, CreditCard, Banknote, FileText, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
+import useLiveSync from "../hooks/useLiveSync";
+import { downloadGstInvoicePdf } from "../lib/invoicePdf";
+
+const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const VegMark = ({ veg }) => <span className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2 w-2 rounded-full ${veg ? "bg-[#16A34A]" : "bg-red-600"}`} /></span>;
+const CHIPS = ["Less Spicy", "Extra Butter", "No Onion/Garlic", "Serve Hot Together"];
+let razorpayScriptPromise;
+
+function loadRazorpayCheckout() {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(Boolean(window.Razorpay));
+      script.onerror = () => {
+        razorpayScriptPromise = null;
+        resolve(false);
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return razorpayScriptPromise;
+}
+
+function App() {
+  const [view, setView] = useState("menu");
+  const [now, setNow] = useState(Date.now());
+  const [rounds, setRounds] = useState([]);
+  const [menu, setMenu] = useState([]);
+  const [categories, setCategories] = useState(["All"]);
+  const [sessionId, setSessionId] = useState("");
+  const [tableNumber, setTableNumber] = useState("");
+  const [restaurantSlug, setRestaurantSlug] = useState("");
+  const [restaurantName, setRestaurantName] = useState("TableTap");
+  const [gstin, setGstin] = useState("");
+  const [restaurantInfo, setRestaurantInfo] = useState({});
+  const [invoice, setInvoice] = useState(null);
+  const [gstRate, setGstRate] = useState(5);
+  const [sessionStatus, setSessionStatus] = useState("active");
+  const [serverBill, setServerBill] = useState({ subtotal: 0, cgst: 0, sgst: 0, grandTotal: 0 });
+  const [pageError, setPageError] = useState("");
+  const [cart, setCart] = useState({});
+  const [por, setPor] = useState({});
+  const [drawer, setDrawer] = useState(false);
+  const [note, setNote] = useState("");
+  const [q, setQ] = useState(""), [vegOnly, setVegOnly] = useState(false), [best, setBest] = useState(false), [cat, setCat] = useState("All");
+  const [toast, setToast] = useState("");
+  const [pay, setPay] = useState(null);
+  const [upi, setUpi] = useState(false), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [onlineUnavailable, setOnlineUnavailable] = useState(false);
+  const [rcpt, setRcpt] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const storedSessionId = params.get("sessionId") || localStorage.getItem("tabletap_session_id");
+    const storedTable = params.get("table") || localStorage.getItem("tabletap_table_number");
+    const slug = params.get("slug") || localStorage.getItem("tabletap_restaurant_slug") || "";
+    if (storedSessionId) setSessionId(storedSessionId);
+    if (storedTable) setTableNumber(storedTable);
+    setRestaurantSlug(slug);
+  }, []);
+
+  useEffect(() => {
+    if (!restaurantSlug) return;
+    let active = true;
+    fetch(`/api/menu/${encodeURIComponent(restaurantSlug)}`, { cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load the menu.");
+        const items = data.menuItems;
+        if (!active) return;
+        setMenu(items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          veg: item.is_veg,
+          cat: item.category,
+          best: item.is_bestseller,
+          half: item.has_half_portion ? Number(item.price_half) : null,
+          full: Number(item.price_full),
+          desc: item.description || "",
+          sold: !item.is_available,
+        })));
+        setCategories(["All", ...new Set(items.map((item) => item.category))]);
+        setRestaurantName(data.restaurant.name);
+        setGstin(data.restaurant.gstin || "");
+        setRestaurantInfo(data.restaurant);
+        setGstRate(Number(data.restaurant.gst_rate) || 5);
+      })
+      .catch((error) => { if (active) setPageError(error.message); });
+    return () => { active = false; };
+  }, [restaurantSlug]);
+
+  useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
+
+  const receiveBill = useCallback((data) => {
+    if (data.restaurant.slug) {
+      setRestaurantSlug(data.restaurant.slug);
+      localStorage.setItem("tabletap_restaurant_slug", data.restaurant.slug);
+    }
+    setRestaurantName(data.restaurant.name);
+    setGstin(data.restaurant.gstin || "");
+    setRestaurantInfo(data.restaurant);
+    setGstRate(Number(data.bill.gstRate) || 5);
+    setTableNumber(data.table.table_number);
+    setSessionStatus(data.session.status);
+    setServerBill(data.bill);
+    setInvoice(data.invoice || null);
+    setRounds(data.rounds.map((round) => ({
+      id: round.id,
+      n: round.round_number,
+      status: round.status,
+      createdAt: new Date(round.created_at).getTime(),
+      note: round.kitchen_notes || "",
+      items: round.order_items.map((item) => ({
+        name: item.item_name,
+        veg: item.is_veg,
+        portion: item.portion === "half" ? "Half" : item.portion === "full" ? "Full" : null,
+        p: Number(item.unit_price),
+        q: item.quantity,
+      })),
+    })));
+    if (data.invoice?.payment_status === "paid") {
+      const savedInvoice = {
+        ...data.invoice,
+        paid_at: data.invoice.paid_at ? new Date(data.invoice.paid_at) : new Date(data.invoice.created_at),
+      };
+      setPay({ mode: "paid", inv: data.invoice.invoice_number, at: savedInvoice.paid_at, via: data.invoice.payment_method });
+    } else {
+      setPay(null);
+    }
+    setPageError("");
+  }, []);
+
+  useLiveSync(
+    sessionId ? `/api/sessions/${encodeURIComponent(sessionId)}/bill` : null,
+    receiveBill,
+    (syncError) => setPageError(syncError.message),
+    { intervalMs: 12000, enabled: Boolean(sessionId) && (view === "bill" || sessionStatus !== "paid") },
+  );
+
+  const locked = sessionStatus === "paid" || (pay && pay.mode === "paid");
+  const billRequested = sessionStatus === "bill_requested";
+  const key = (id, p) => id + "|" + (p || "-");
+  const add = (d, p, delta) => { if (locked) return; setCart((c) => { const k = key(d.id, p), n = { ...c }; const v = (n[k] || 0) + delta; if (v <= 0) delete n[k]; else n[k] = v; return n; }); };
+  const lines = Object.entries(cart).flatMap(([k, q]) => {
+    const [id, portion] = k.split("|");
+    const item = menu.find((entry) => entry.id === id);
+    if (!item) return [];
+    const selectedPortion = portion === "-" ? null : portion;
+    return [{
+      id,
+      name: item.name,
+      veg: item.veg,
+      portion: selectedPortion,
+      p: selectedPortion === "Half" ? item.half : item.full,
+      q,
+      k,
+    }];
+  });
+  const cCount = lines.reduce((s, l) => s + l.q, 0), cSub = lines.reduce((s, l) => s + l.q * l.p, 0);
+  const sub = serverBill.subtotal;
+  const cg = serverBill.cgst, sg = serverBill.sgst, grand = serverBill.grandTotal;
+  const status = (round) => ({ new: "New", preparing: "Preparing", ready: "Ready to Serve", served: "Served", cancelled: "Cancelled" }[round.status] || "New");
+  const ago = (round) => { const m = Math.floor((now - round.createdAt) / 60000); return m < 1 ? "Just Now" : m + " min ago"; };
+
+  const list = menu.filter((d) => (cat === "All" || d.cat === cat) && (!vegOnly || d.veg) && (!best || d.best) && (d.name + " " + d.desc).toLowerCase().includes(q.toLowerCase()));
+  const send = async () => {
+    if (!lines.length) return;
+    if (!sessionId) { setPageError("Verify a table PIN on the check-in screen before placing an order."); return; }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          kitchenNotes: note.trim(),
+          items: lines.map((item) => ({
+            menuItemId: item.id,
+            portion: (item.portion || "Full").toLowerCase(),
+            quantity: item.q,
+          })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not send this order.");
+      setCart({});
+      setNote("");
+      setDrawer(false);
+      setToast(`Round ${result.round.round_number} sent to the kitchen!`);
+    } catch (error) {
+      setPageError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const requestBill = async () => {
+    if (!sessionId) { setPageError("Verify a table PIN before requesting the bill."); return; }
+    if (billRequested) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/request-bill`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not request the bill.");
+      setSessionStatus(result.session.status);
+      setUpi(false);
+      setToast("Bill requested • Please pay at the counter.");
+    } catch (error) {
+      setPageError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const payOnline = async () => {
+    if (!sessionId) { setErr("Verify a table PIN before paying online."); return; }
+    setErr("");
+    setOnlineUnavailable(false);
+    setBusy(true);
+    try {
+      const response = await fetch("/api/payments/razorpay/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      });
+      const order = await response.json();
+      if (response.status === 503) setOnlineUnavailable(true);
+      if (!response.ok) throw new Error(order.error || "Could not start online payment.");
+
+      const loaded = await loadRazorpayCheckout();
+      if (!loaded) throw new Error("Secure checkout could not load. Please request the bill and pay at the counter.");
+
+      const checkout = new window.Razorpay({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: order.restaurantName,
+        description: `Table #${tableNumber} bill`,
+        order_id: order.orderId,
+        handler: async (payment) => {
+          try {
+            const verifyResponse = await fetch("/api/payments/razorpay/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sessionId,
+                razorpay_order_id: payment.razorpay_order_id,
+                razorpay_payment_id: payment.razorpay_payment_id,
+                razorpay_signature: payment.razorpay_signature,
+              }),
+            });
+            const verified = await verifyResponse.json();
+            if (!verifyResponse.ok) throw new Error(verified.error || "Could not verify the Razorpay payment.");
+            const paidAt = new Date(verified.invoice.paid_at || Date.now());
+            setServerBill({
+              subtotal: Number(verified.invoice.subtotal),
+              discount: Number(verified.invoice.discount_amount),
+              cgst: Number(verified.invoice.cgst_amount),
+              sgst: Number(verified.invoice.sgst_amount),
+              grandTotal: Number(verified.invoice.grand_total),
+            });
+            setSessionStatus("paid");
+            setInvoice(verified.invoice);
+            setPay({ mode: "paid", inv: verified.invoice.invoice_number, at: paidAt, via: "upi_online" });
+            setUpi(false);
+            setOnlineUnavailable(false);
+            setRcpt(true);
+            setToast("Payment verified • GST receipt is ready.");
+          } catch (verificationError) {
+            setErr(verificationError.message || "Could not verify the Razorpay payment.");
+            setPageError(verificationError.message || "Could not verify the Razorpay payment.");
+          } finally {
+            setBusy(false);
+          }
+        },
+        modal: { ondismiss: () => setBusy(false) },
+        theme: { color: "#EA580C" },
+      });
+      checkout.on("payment.failed", (failure) => {
+        setErr(failure.error?.description || "Payment did not complete. Try again or pay cash at the counter.");
+        setBusy(false);
+      });
+      checkout.open();
+    } catch (paymentError) {
+      setErr(paymentError.message || "Could not start online payment.");
+      setBusy(false);
+    }
+  };
+  const downloadReceipt = () => {
+    try {
+      downloadGstInvoicePdf({
+        restaurant: restaurantInfo,
+        table: { table_number: tableNumber },
+        session: { id: sessionId, status: sessionStatus },
+        rounds: rounds.map((round) => ({
+          round_number: round.n,
+          items: round.items.map((item) => ({
+            name: item.name,
+            portion: item.portion,
+            quantity: item.q,
+            unit_price: item.p,
+          })),
+        })),
+        invoice,
+        bill: serverBill,
+      });
+    } catch (error) {
+      setErr(error.message || "Could not generate the GST receipt PDF.");
+      setPageError(error.message || "Could not generate the GST receipt PDF.");
+    }
+  };
+  const reset = () => {
+    window.location.href = `/checkin?slug=${encodeURIComponent(restaurantSlug)}&table=${encodeURIComponent(tableNumber)}`;
+  };
+  const lastN = rounds.length;
+
+  return (
+    <div className="mx-auto min-h-screen max-w-md border-x border-stone-200 bg-[#FAFAF9] text-[#1C1917] shadow-xl">
+      <div className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FAFAF9]/95 backdrop-blur">
+        <div className="flex items-center gap-2 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 truncate font-black leading-tight"><ChefHat size={18} className="text-[#EA580C]" />{restaurantName}</p>
+            <p className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${billRequested ? "bg-red-50 text-red-700" : "bg-emerald-50 text-[#16A34A]"}`}><ShieldCheck size={12} />Table #{tableNumber} • {sessionStatus === "paid" ? "Paid" : billRequested ? "Bill Requested" : sessionId ? "Active Session" : "No Active Session"}</p>
+          </div>
+          <button onClick={() => setView(view === "menu" ? "bill" : "menu")} className="relative flex shrink-0 items-center gap-1.5 rounded-full bg-[#EA580C] px-3.5 py-2 text-sm font-extrabold text-white shadow">
+            {view === "menu" ? <><Receipt size={16} />Running Bill ({R2(grand)})</> : <><ArrowLeft size={16} />Back to Menu</>}
+            {lastN > 0 && view === "menu" && <span className="absolute -bottom-2.5 right-2 flex items-center gap-1 rounded-full bg-[#16A34A] px-2 py-0.5 text-[10px] font-bold text-white"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />{lastN} Round{lastN > 1 ? "s" : ""} Sent</span>}
+          </button>
+        </div>
+        {view === "menu" && (
+          <div className="space-y-2 px-4 pb-2 pt-2">
+            <div className="relative"><Search size={16} className="absolute left-3 top-3 text-stone-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search paneer, naan, dal, biryani..." className="w-full rounded-xl border border-[#E7E5E4] bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-orange-200" /></div>
+            <div className="flex items-center gap-2">
+              <button role="switch" aria-checked={vegOnly} onClick={() => setVegOnly(!vegOnly)} className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold ${vegOnly ? "border-[#16A34A] bg-emerald-50 text-[#16A34A]" : "border-[#E7E5E4] bg-white text-stone-600"}`}>
+                <VegMark veg /> Pure Veg Only
+                <span className={`relative h-4 w-7 rounded-full ${vegOnly ? "bg-[#16A34A]" : "bg-stone-300"}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${vegOnly ? "left-3.5" : "left-0.5"}`} /></span>
+              </button>
+              <button onClick={() => setBest(!best)} aria-pressed={best} className={`flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${best ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}><Flame size={13} />Bestsellers</button>
+            </div>
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">{categories.map((c) => <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold ${cat === c ? "bg-[#1C1917] text-white" : "border border-[#E7E5E4] bg-white text-stone-600"}`}>{c}</button>)}</div>
+          </div>
+        )}
+      </div>
+
+      {pageError && <p role="alert" className="mx-4 mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{pageError}</p>}
+      {!sessionId && <p className="mx-4 mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Please <a href={`/checkin?slug=${encodeURIComponent(restaurantSlug)}&table=${encodeURIComponent(tableNumber)}`} className="underline">verify your table PIN</a> before ordering.</p>}
+
+      {view === "menu" && (
+        <main className="space-y-3 px-4 pb-32 pt-3">
+          {locked && <p className="rounded-xl bg-emerald-50 p-3 text-center text-sm font-semibold text-[#16A34A]">This bill is paid. Start a new session to order again.</p>}
+          {list.length === 0 && <p className="py-12 text-center text-stone-500">{menu.length ? "No dishes match your filters." : "Loading menu…"}</p>}
+          {list.map((d) => {
+            const hp = d.half !== null, p = hp ? por[d.id] || "Full" : null, price = p === "Half" ? d.half : d.full, qty = cart[key(d.id, p)] || 0;
+            const other = hp ? cart[key(d.id, p === "Half" ? "Full" : "Half")] || 0 : 0;
+            return (
+              <div key={d.id} className={`rounded-2xl border border-[#E7E5E4] bg-white p-4 ${d.sold ? "opacity-50" : ""}`}>
+                <div className="flex items-center gap-2"><VegMark veg={d.veg} /><p className="font-extrabold">{d.name}</p>{d.best && <span className="flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-black text-[#EA580C]"><Flame size={10} />Bestseller</span>}</div>
+                <p className="mt-1 text-xs text-stone-500">{d.desc}</p>
+                <div className="mt-3 flex items-center gap-3">
+                  {hp && <div className="flex rounded-full bg-stone-100 p-0.5">{["Half", "Full"].map((x) => <button key={x} disabled={d.sold} onClick={() => setPor({ ...por, [d.id]: x })} className={`rounded-full px-3 py-1 text-xs font-bold ${p === x ? "bg-white text-[#EA580C] shadow" : "text-stone-500"}`}>{x}</button>)}</div>}
+                  <p className="text-lg font-black">{R(price)}</p>
+                  <div className="ml-auto">
+                    {d.sold ? <button disabled className="rounded-xl bg-stone-200 px-4 py-2 text-sm font-bold text-stone-500">Sold Out</button>
+                      : qty === 0 ? <button disabled={locked} onClick={() => add(d, p, 1)} className="flex items-center gap-1 rounded-xl bg-[#EA580C] px-4 py-2 text-sm font-extrabold text-white disabled:opacity-40"><Plus size={16} />Add</button>
+                      : <div className="flex items-center gap-2 rounded-xl bg-[#EA580C] px-1 py-1 text-white"><button aria-label="Remove one" onClick={() => add(d, p, -1)} className="p-1.5"><Minus size={15} /></button><span className="w-4 text-center font-black">{qty}</span><button aria-label="Add one" onClick={() => add(d, p, 1)} className="p-1.5"><Plus size={15} /></button></div>}
+                  </div>
+                </div>
+                {other > 0 && <p className="mt-2 text-xs font-semibold text-[#16A34A]">Also in cart: {other} × {p === "Half" ? "Full" : "Half"}</p>}
+                {d.sold && <p className="mt-2 text-xs font-bold text-red-600">Sold out right now • updated live by the kitchen</p>}
+              </div>
+            );
+          })}
+        </main>
+      )}
+
+      {view === "bill" && (
+        <main className="space-y-4 px-4 pb-10 pt-4">
+          <div className="flex items-center justify-between"><h2 className="text-xl font-black">Running Bill</h2>
+            {locked ? <span className="flex items-center gap-1 rounded-full bg-[#16A34A] px-3 py-1 text-sm font-black text-white"><CheckCircle2 size={16} />PAID</span> : <span className="text-sm font-semibold text-stone-500">Table #{tableNumber}</span>}</div>
+          {rounds.length === 0 && <div className="rounded-2xl border border-dashed border-stone-300 p-8 text-center text-stone-500">No orders yet.<button onClick={() => setView("menu")} className="mt-2 block w-full font-bold text-[#EA580C]">Browse the menu</button></div>}
+          {rounds.map((r) => { const s = status(r); const col = s === "Preparing" ? "bg-amber-100 text-amber-800" : s === "Ready to Serve" ? "bg-emerald-100 text-emerald-800" : "bg-[#16A34A] text-white"; return (
+            <div key={r.n} className="rounded-2xl border border-[#E7E5E4] bg-white p-4">
+              <div className="flex items-center justify-between"><p className="font-black">Round {r.n} <span className="text-xs font-semibold text-stone-500">• {ago(r)}</span></p><span className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${col}`}>{s === "Preparing" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-600" />}{s}</span></div>
+              <div className="mt-2 divide-y divide-stone-100">{r.items.map((i, k) => <div key={k} className="flex items-center gap-2 py-2 text-sm"><VegMark veg={i.veg} /><span className="flex-1">{i.q} × {i.name}{i.portion && <span className="ml-1.5 rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold">{i.portion}</span>}</span><b>{R(i.q * i.p)}</b></div>)}</div>
+              {r.note && <p className="mt-1 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">Note: {r.note}</p>}
+            </div>); })}
+          {rounds.length > 0 && (
+            <div className="rounded-2xl border border-[#E7E5E4] bg-white p-4 text-sm">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-500">GST Bill Summary</p>
+              <p className="flex justify-between py-0.5"><span>Food Subtotal</span><b>{R2(sub)}</b></p>
+              <p className="flex justify-between py-0.5 text-stone-600"><span>CGST ({gstRate / 2}%)</span><span>{R2(cg)}</span></p>
+              <p className="flex justify-between py-0.5 text-stone-600"><span>SGST ({gstRate / 2}%)</span><span>{R2(sg)}</span></p>
+              <p className="mt-2 flex justify-between border-t-2 border-dashed border-stone-200 pt-2 text-xl font-black"><span>Grand Total</span><span>{R(grand)}</span></p>
+              {billRequested && <p className="mt-3 rounded-xl bg-red-50 p-3 text-center text-sm font-bold text-red-700">Bill requested. Please pay at the counter.</p>}
+            </div>)}
+          {rounds.length > 0 && !locked && (
+            <div className="space-y-2">
+              <button onClick={() => { setUpi(true); setErr(""); setOnlineUnavailable(false); }} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#EA580C] py-4 font-extrabold text-white shadow-lg"><CreditCard size={20} />Pay Online (UPI / Card)</button>
+              <button disabled={busy || !sessionId || billRequested} onClick={requestBill} className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#1C1917] py-3.5 font-extrabold disabled:opacity-50"><Banknote size={20} />{billRequested ? "Bill Requested" : "Pay Cash at Counter / Request Bill"}</button>
+            </div>)}
+          {locked && (
+            <div className="space-y-2">
+              <button onClick={() => setRcpt(true)} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#16A34A] py-4 font-extrabold text-white"><FileText size={20} />View GST Receipt</button>
+              <button onClick={reset} className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-stone-300 py-3.5 font-bold text-stone-700"><RefreshCw size={18} />Start New Session</button>
+            </div>)}
+        </main>
+      )}
+
+      {view === "menu" && cCount > 0 && !drawer && (
+        <div className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-md p-3">
+          <button onClick={() => setDrawer(true)} className="flex w-full items-center justify-between rounded-2xl bg-[#1C1917] px-4 py-3.5 text-white shadow-2xl">
+            <span className="flex items-center gap-2 font-bold"><ShoppingBag size={18} />{cCount} item{cCount > 1 ? "s" : ""} • {R(cSub)}</span>
+            <span className="flex items-center gap-1 rounded-xl bg-[#EA580C] px-3 py-1.5 text-sm font-extrabold">Review Order <ArrowRight size={16} /></span>
+          </button>
+        </div>)}
+
+      {drawer && (
+        <div className="fixed inset-0 z-50"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} />
+          <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[90vh] max-w-md overflow-y-auto rounded-t-3xl bg-white p-5">
+            <div className="flex items-center justify-between"><h2 className="text-lg font-black">Round {rounds.length + 1} • Review Order</h2><button aria-label="Close" onClick={() => setDrawer(false)} className="rounded-full p-1.5 hover:bg-stone-100"><X size={20} /></button></div>
+            {lines.length === 0 ? <p className="py-8 text-center text-stone-500">Your cart is empty.</p> : (<>
+              <div className="mt-2 divide-y divide-stone-100">{lines.map((l) => { const d = menu.find((x) => x.id === l.id); return (
+                <div key={l.k} className="flex items-center gap-2 py-3"><VegMark veg={l.veg} />
+                  <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{l.name}{l.portion && <span className="ml-1.5 rounded bg-stone-100 px-1.5 py-0.5 text-[11px]">{l.portion}</span>}</p><p className="text-xs text-stone-500">{R(l.p)} each</p></div>
+                  <div className="flex items-center gap-1.5 rounded-lg border border-[#EA580C] text-[#EA580C]"><button aria-label="Remove one" onClick={() => add(d, l.portion, -1)} className="p-1.5"><Minus size={14} /></button><span className="w-4 text-center text-sm font-black">{l.q}</span><button aria-label="Add one" onClick={() => add(d, l.portion, 1)} className="p-1.5"><Plus size={14} /></button></div>
+                  <b className="w-14 text-right text-sm">{R(l.q * l.p)}</b></div>); })}</div>
+              <p className="mt-3 text-xs font-bold uppercase tracking-wide text-stone-500">Cooking Instructions</p>
+              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={120} placeholder="Anything the chef should know?" className="mt-1 w-full rounded-xl border border-[#E7E5E4] p-3 text-sm outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-orange-200" />
+              <div className="mt-2 flex flex-wrap gap-2">{CHIPS.map((c) => { const on = note.includes(c); return <button key={c} onClick={() => setNote(on ? note.replace(new RegExp(",? ?" + c.replace("/", "\\/")), "").replace(/^, /, "") : (note ? note + ", " : "") + c)} className={`rounded-full border px-3 py-1.5 text-xs font-bold ${on ? "border-[#EA580C] bg-orange-50 text-[#EA580C]" : "border-[#E7E5E4] text-stone-600"}`}>{c}</button>; })}</div>
+              <div className="mt-4 space-y-1 border-t-2 border-dashed border-stone-200 pt-3 text-sm">
+                <p className="flex justify-between"><span>Round subtotal</span><b>{R2(cSub)}</b></p><p className="flex justify-between text-stone-600"><span>GST estimate ({gstRate}%)</span><span>{R2(cSub * gstRate / 100)}</span></p>
+                <p className="flex justify-between text-lg font-black"><span>Round total</span><span>{R2(cSub * (1 + gstRate / 100))}</span></p></div>
+              <button onClick={send} disabled={busy || !sessionId} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#EA580C] py-4 font-extrabold text-white shadow-lg disabled:opacity-50">{busy ? "Sending…" : "Send Order to Kitchen"} <ArrowRight size={18} /></button>
+            </>)}
+          </div></div>)}
+
+      {upi && (
+        <div className="fixed inset-0 z-50"><div className="absolute inset-0 bg-black/50" onClick={() => !busy && setUpi(false)} />
+          <div className="absolute inset-x-0 bottom-0 mx-auto max-w-md rounded-t-3xl bg-white p-5">
+            <div className="flex items-center justify-between"><h2 className="text-lg font-black">Pay {R(grand)}</h2><button aria-label="Close" disabled={busy} onClick={() => setUpi(false)} className="rounded-full p-1.5 hover:bg-stone-100"><X size={20} /></button></div>
+            <p className="text-xs text-stone-500">{restaurantName} • Table #{tableNumber} • UPI or card</p>
+            <p className="mt-4 rounded-xl bg-stone-50 p-3 text-sm text-stone-600">Continue to Razorpay’s secure checkout to choose a UPI app or card. Your total is verified by the server.</p>
+            {err && <p className="mt-2 text-sm font-semibold text-red-600">{err}</p>}
+            {onlineUnavailable && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-900">Online checkout is not configured. You can request the bill and pay cash at the counter.</p>}
+            <button onClick={payOnline} disabled={busy} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#16A34A] py-4 font-extrabold text-white disabled:opacity-80">{busy ? <><Loader2 size={18} className="animate-spin" />Opening secure checkout…</> : "Continue to Secure Checkout"}</button>
+            {onlineUnavailable && <button onClick={requestBill} disabled={busy || billRequested} className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#1C1917] py-3.5 font-extrabold disabled:opacity-50"><Banknote size={18} />Pay Cash at Counter / Request Bill</button>}
+          </div></div>)}
+
+      {rcpt && pay && pay.mode === "paid" && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4"><div className="absolute inset-0 bg-black/50" onClick={() => setRcpt(false)} />
+          <div className="relative max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-5">
+            <div className="rounded-xl border border-dashed border-stone-400 p-4 font-mono text-xs">
+              <p className="text-center text-base font-black">{restaurantName.toUpperCase()}</p><p className="text-center">GSTIN: {gstin || "Not configured"}</p><p className="text-center font-bold">TAX INVOICE</p>
+              <p className="mt-2">Invoice: {pay.inv}</p><p>Date: {pay.at.toLocaleString("en-IN")}</p><p>Table: #{tableNumber}</p><p>Paid via: {({ cash: "Cash", counter_upi: "Counter UPI", upi_online: "Online UPI", card: "Card" })[pay.via] || pay.via}</p><hr className="my-2 border-stone-400" />
+              {rounds.flatMap((r) => r.items).map((i, k) => <p key={k} className="flex justify-between"><span>{i.q} x {i.name}{i.portion ? ` (${i.portion})` : ""}</span><span>{R2(i.q * i.p)}</span></p>)}
+              <hr className="my-2 border-stone-400" />
+              <p className="flex justify-between"><span>Subtotal</span><span>{R2(sub)}</span></p><p className="flex justify-between"><span>CGST {gstRate / 2}%</span><span>{R2(cg)}</span></p><p className="flex justify-between"><span>SGST {gstRate / 2}%</span><span>{R2(sg)}</span></p>
+              <p className="mt-1 flex justify-between text-sm font-black"><span>GRAND TOTAL</span><span>{R(grand)}</span></p><p className="mt-2 text-center font-bold">PAID ✔ Thank you, visit again!</p>
+            </div>
+            <button onClick={downloadReceipt} className="mt-3 w-full rounded-xl bg-[#16A34A] py-3 font-bold text-white">Download GST Receipt (PDF)</button>
+            <button onClick={() => setRcpt(false)} className="mt-2 w-full rounded-xl bg-[#1C1917] py-3 font-bold text-white">Close</button>
+          </div></div>)}
+
+      {toast && <div className="pointer-events-none fixed inset-x-0 top-20 z-[70] flex justify-center px-4"><div className="flex items-center gap-2 rounded-2xl bg-[#16A34A] px-4 py-3 text-sm font-bold text-white shadow-xl"><CheckCircle2 size={18} />{toast}</div></div>}
+    </div>
+  );
+}
+
+export default App;

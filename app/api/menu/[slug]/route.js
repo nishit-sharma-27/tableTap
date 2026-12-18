@@ -1,0 +1,37 @@
+import { prisma } from "../../../../lib/prisma";
+import { toPlainNumbers } from "../../../../lib/billing";
+import { errorResponse, internalError } from "../../../../lib/api";
+
+export const runtime = "nodejs";
+
+export async function GET(_request, { params }) {
+  try {
+    const { slug } = await params;
+    const restaurant = await prisma.restaurants.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        address: true,
+        phone: true,
+        gstin: true,
+        gst_rate: true,
+        is_open: true,
+      },
+    });
+    if (!restaurant) return errorResponse("Restaurant not found.", 404);
+
+    const menuItems = await prisma.menu_items.findMany({
+      where: { restaurant_id: restaurant.id },
+      orderBy: [{ category: "asc" }, { sort_order: "asc" }],
+    });
+
+    return Response.json({
+      restaurant: toPlainNumbers(restaurant),
+      menuItems: toPlainNumbers(menuItems),
+    });
+  } catch (error) {
+    return internalError(error);
+  }
+}

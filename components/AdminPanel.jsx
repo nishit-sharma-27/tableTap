@@ -1,0 +1,868 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import useLiveSync from "../hooks/useLiveSync";
+import { downloadGstInvoicePdf } from "../lib/invoicePdf";
+
+const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const VegMark = ({ veg }) => <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2.5 w-2.5 rounded-full ${veg ? "bg-[#16A34A]" : "bg-red-600"}`} /></span>;
+const Toggle = ({ on, set, label }) => <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? "bg-[#16A34A]" : "bg-stone-300"}`}><span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} /></button>;
+const Modal = ({ title, onClose, children, wide }) => (
+  <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 print:hidden">
+    <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+    <div className={`relative w-full ${wide ? "max-w-lg" : "max-w-md"} max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl`}>
+      <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-extrabold">{title}</h3><button aria-label="Close" onClick={onClose} className="rounded-full p-1.5 hover:bg-stone-100"><X size={20} /></button></div>
+      {children}
+    </div>
+  </div>
+);
+const Card = ({ children, cls = "" }) => <div className={`rounded-2xl border border-[#E7E5E4] bg-white ${cls}`}>{children}</div>;
+const inp = "w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-orange-200";
+
+const urlFor = (origin, slug, table) => `${origin}/r/${encodeURIComponent(slug)}/t/${encodeURIComponent(table)}`;
+const pad = (n) => String(n).padStart(2, "0");
+const escapeXml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
+}[character]));
+const calc = (t) => {
+  if (t.runningBill) {
+    return {
+      sub: t.runningBill.subtotal,
+      disc: 0,
+      gst: t.runningBill.gst,
+      half: t.runningBill.cgst,
+      sgst: t.runningBill.sgst,
+      total: t.runningBill.grandTotal,
+    };
+  }
+  const sub = t.rounds.flat().reduce((s, i) => s + i.q * i.p, 0), disc = Math.min(Number(t.discount) || 0, sub), tx = sub - disc, gst = tx * (Number(t.gstRate) || 5) / 100;
+  const gstCents = Math.round(gst * 100), cgstCents = Math.round(gstCents / 2);
+  return { sub, disc, gst, half: cgstCents / 100, sgst: (gstCents - cgstCents) / 100, total: Math.round(tx + gst) };
+};
+const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["settings", "Settings", Settings]];
+const MODE_ICON = { "Counter UPI": Smartphone, "Online UPI": Smartphone, Cash: Banknote, Card: CreditCard };
+const MODE_COL = { "Counter UPI": "#EA580C", "Online UPI": "#F97316", Cash: "#16A34A", Card: "#78716C" };
+const paymentDetails = (method) => {
+  const labels = {
+    cash: { mode: "Cash", bucket: "Cash" },
+    counter_upi: { mode: "Counter UPI", bucket: "UPI" },
+    upi_online: { mode: "Online UPI", bucket: "UPI" },
+    upi: { mode: "Online UPI", bucket: "UPI" },
+    card: { mode: "Card", bucket: "Card" },
+  };
+  return labels[method] || { mode: method, bucket: method };
+};
+const mapMenuItem = (item) => ({
+  id: item.id,
+  name: item.name,
+  veg: item.is_veg,
+  cat: item.category,
+  description: item.description || "",
+  bestseller: item.is_bestseller,
+  hasHalf: item.has_half_portion,
+  half: item.price_half === null ? null : Number(item.price_half),
+  full: Number(item.price_full),
+  stock: item.is_available,
+});
+const blankDish = () => ({
+  name: "",
+  category: "",
+  description: "",
+  is_veg: true,
+  is_bestseller: false,
+  has_half_portion: false,
+  price_full: "",
+  price_half: "",
+  is_available: true,
+});
+const discountedBill = (bill, discount, gstRate) => {
+  const subtotalCents = Math.round(Number(bill.sub) * 100);
+  const parsedDiscount = Number(discount);
+  const discountCents = Number.isFinite(parsedDiscount)
+    ? Math.min(subtotalCents, Math.max(0, Math.round(parsedDiscount * 100)))
+    : 0;
+  const taxableCents = subtotalCents - discountCents;
+  const gstCents = Math.round((taxableCents * Number(gstRate || 5)) / 100);
+  const cgstCents = Math.round(gstCents / 2);
+  return {
+    ...bill,
+    disc: discountCents / 100,
+    half: cgstCents / 100,
+    sgst: (gstCents - cgstCents) / 100,
+    total: (taxableCents + gstCents) / 100,
+  };
+};
+
+function App() {
+  const [view, setView] = useState("tables");
+  const [open, setOpen] = useState(false);
+  const [tables, setTables] = useState([]);
+  const [menu, setMenu] = useState([]);
+  const [inv, setInv] = useState([]);
+  const [metrics, setMetrics] = useState({ todayRevenue: 0, activeTables: 0, totalOrders: 0, pendingBills: 0 });
+  const [restaurantName, setRestaurantName] = useState("Restaurant Admin");
+  const [restaurantSlug, setRestaurantSlug] = useState("");
+  const [gstin, setGstin] = useState("");
+  const [restaurant, setRestaurant] = useState({});
+  const [origin, setOrigin] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const [sel, setSel] = useState(null);
+  const [discountInput, setDiscountInput] = useState("0");
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [walkInItem, setWalkInItem] = useState({ name: "", unitPrice: "", quantity: "1", isVeg: true });
+  const [receipt, setReceipt] = useState(false);
+  const [receiptData, setReceiptData] = useState(null);
+  const [toast, setToast] = useState("");
+  const [cat, setCat] = useState("All");
+  const [q, setQ] = useState("");
+  const [dishForm, setDishForm] = useState(null);
+  const [dishEditing, setDishEditing] = useState(null);
+  const [dailyInv, setDailyInv] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [pf, setPf] = useState("All");
+  const [error, setError] = useState("");
+  const [staffForm, setStaffForm] = useState({ fullName: "", email: "", password: "", role: "kitchen" });
+  const qrRefs = useRef(new Map());
+
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load the signed-in account.");
+        if (active) {
+          setRestaurant(data.restaurant || {});
+          setRestaurantName(data.restaurant?.name || "Restaurant Admin");
+          setRestaurantSlug(data.restaurant?.slug || "");
+        }
+      })
+      .catch((authError) => {
+        if (!active) return;
+        if (authError.message === "Authentication required.") window.location.assign("/login");
+        else setError(authError.message);
+      });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    setDiscountInput("0");
+    setWalkInOpen(false);
+    setWalkInItem({ name: "", unitPrice: "", quantity: "1", isVeg: true });
+  }, [sel]);
+  useEffect(() => { const i = setInterval(() => setNow(Date.now()), 10000); return () => clearInterval(i); }, []);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
+
+  const receiveData = useCallback((data) => {
+    setRestaurant(data.restaurant || {});
+    setRestaurantName(data.restaurant?.name || "Restaurant Admin");
+    setGstin(data.restaurant?.gstin || "");
+    setRestaurantSlug(data.restaurant?.slug || "");
+    setOpen(Boolean(data.restaurant?.is_open));
+    setTables((data.tables || []).map((table) => ({
+      id: table.id,
+      n: table.table_number,
+      pin: table.current_pin,
+      status: table.status.toLowerCase().includes("bill") ? "bill" : table.status,
+      guests: table.session?.guestName ? 1 : 0,
+      since: table.session?.startedAt ? new Date(table.session.startedAt).getTime() : 0,
+      sessionId: table.session?.id,
+      runningBill: table.runningBill,
+      rounds: table.rounds.map((round) => round.order_items.map((item) => ({
+        n: item.item_name,
+        veg: item.is_veg,
+        q: item.quantity,
+        p: Number(item.unit_price),
+        portion: item.portion,
+      }))),
+      apiRounds: table.rounds,
+      discount: 0,
+      gstRate: Number(data.restaurant?.gst_rate) || 5,
+    })));
+    setMenu((data.menuItems || []).map(mapMenuItem));
+    setInv((data.invoices || []).map((invoice) => ({
+      no: invoice.invoice_number,
+      table: invoice.table_number,
+      ...paymentDetails(invoice.payment_method),
+      invoice,
+      total: Number(invoice.grand_total),
+      time: new Date(invoice.paid_at || invoice.created_at).getTime(),
+    })));
+    setDailyInv((data.dailyInvoices || []).map((invoice) => ({
+      ...paymentDetails(invoice.payment_method),
+      total: Number(invoice.grand_total),
+      gst: Number(invoice.cgst_amount) + Number(invoice.sgst_amount),
+    })));
+    setMetrics(data.kpis || { todayRevenue: 0, activeTables: 0, totalOrders: 0, pendingBills: 0 });
+    setError("");
+  }, []);
+
+  const refreshTables = useLiveSync(
+    restaurantSlug ? `/api/admin/${encodeURIComponent(restaurantSlug)}/tables` : null,
+    receiveData,
+    (syncError) => setError(syncError.message),
+    { intervalMs: 8000 },
+  );
+
+  const cur = tables.find((t) => t.n === sel);
+  const revenue = Number(metrics.todayRevenue || 0);
+  const occ = Number(metrics.activeTables || 0);
+  const pending = Number(metrics.pendingBills || 0);
+
+  const settle = async (table, paymentMethod, modeLabel, discountAmount) => {
+    if (!table.sessionId) return setError("This table has no active session to settle.");
+    if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > calc(table).sub) {
+      return setError("Enter a discount between ₹0 and the bill subtotal.");
+    }
+    try {
+      const response = await fetch("/api/invoices/settle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: table.sessionId, paymentMethod, discountAmount }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not settle this bill.");
+      setReceiptData({
+        restaurant,
+        table: { table_number: table.n },
+        session: { id: table.sessionId, status: "paid", started_at: table.since ? new Date(table.since) : null },
+        rounds: table.apiRounds || [],
+        invoice: result.invoice,
+        bill: {
+          subtotal: result.invoice.subtotal,
+          discount: result.invoice.discount_amount,
+          cgst: result.invoice.cgst_amount,
+          sgst: result.invoice.sgst_amount,
+          grandTotal: result.invoice.grand_total,
+        },
+      });
+      setSel(null);
+      setReceipt(true);
+      setToast(`Table #${pad(table.n)} paid via ${modeLabel} • ${R(result.invoice.grand_total)} • Invoice ${result.invoice.invoice_number}`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the invoice service.");
+    }
+  };
+  const rotate = async (table) => {
+    try {
+      const response = await fetch(`/api/admin/tables/${encodeURIComponent(table.id)}/pin`, { method: "PATCH" });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not rotate this PIN.");
+      setTables((current) => current.map((item) => item.id === table.id ? { ...item, pin: result.table.current_pin } : item));
+      setToast(`New PIN generated for Table #${pad(table.n)}`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the PIN service.");
+    }
+  };
+
+  const setRestaurantOpen = async (value) => {
+    try {
+      const response = await fetch(`/api/admin/${encodeURIComponent(restaurantSlug)}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_open: value }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not update store status.");
+      setOpen(result.restaurant.is_open);
+      setToast(result.restaurant.is_open ? "Restaurant is open for orders." : "Restaurant is closed to new orders.");
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the store status service.");
+    }
+  };
+
+  const createTable = async () => {
+    try {
+      const response = await fetch(`/api/admin/${encodeURIComponent(restaurantSlug)}/tables/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not add a table.");
+      setToast(`Table #${pad(result.table.table_number)} added with PIN ${result.table.current_pin}.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the table service.");
+    }
+  };
+
+  const deleteTable = async (table) => {
+    if (!window.confirm(`Delete free Table #${pad(table.n)}? Tables with session/order history cannot be deleted.`)) return;
+    try {
+      const response = await fetch(`/api/admin/tables/${encodeURIComponent(table.id)}`, { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not delete the table.");
+      setTables((current) => current.filter((item) => item.id !== table.id));
+      setToast(`Table #${pad(table.n)} deleted.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the table service.");
+    }
+  };
+
+  const rotateAllPins = async () => {
+    if (!window.confirm("Rotate every table PIN, including occupied tables? Diners already in an active session can continue, but new guests will need the updated PIN. Continue?")) return;
+    try {
+      const response = await fetch(`/api/admin/${encodeURIComponent(restaurantSlug)}/tables/rotate-all-pins`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skipOccupied: false }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not rotate table PINs.");
+      const pins = new Map(result.tables.map((table) => [table.id, table.current_pin]));
+      setTables((current) => current.map((table) => pins.has(table.id) ? { ...table, pin: pins.get(table.id) } : table));
+      setToast(`Rotated PINs for ${result.rotatedCount} tables.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the PIN service.");
+    }
+  };
+
+  const createStaff = async (event) => {
+    event.preventDefault();
+    if (!restaurantSlug) return setError("Restaurant details are still loading.");
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/admin/${encodeURIComponent(restaurantSlug)}/staff`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(staffForm),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not create the staff account.");
+      setStaffForm({ fullName: "", email: "", password: "", role: "kitchen" });
+      setError("");
+      setToast(`Staff account created for ${result.user.full_name}. They can sign in at /login.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the staff service.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      window.location.assign("/login");
+    }
+  };
+
+  const updateMenuItem = async (itemId, values) => {
+    try {
+      const response = await fetch(`/api/admin/menu/${encodeURIComponent(itemId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(values),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setError(result.error || "Could not update the menu item.");
+        return false;
+      }
+      return true;
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the menu service.");
+      return false;
+    }
+  };
+
+  const openDishForm = (item) => {
+    setDishEditing(item?.id || null);
+    setDishForm(item ? {
+      name: item.name,
+      category: item.cat,
+      description: item.description,
+      is_veg: item.veg,
+      is_bestseller: item.bestseller,
+      has_half_portion: item.hasHalf,
+      price_full: String(item.full),
+      price_half: item.half === null ? "" : String(item.half),
+      is_available: item.stock,
+    } : blankDish());
+  };
+
+  const saveDish = async () => {
+    if (!dishForm || !dishForm.name.trim() || !dishForm.category.trim()) {
+      return setError("Enter a dish name and category.");
+    }
+    if (!(Number(dishForm.price_full) > 0) || (dishForm.has_half_portion && !(Number(dishForm.price_half) > 0))) {
+      return setError("Enter a valid full price and, when enabled, a valid half price.");
+    }
+    const body = {
+      ...dishForm,
+      name: dishForm.name.trim(),
+      category: dishForm.category.trim(),
+      description: dishForm.description.trim() || null,
+      price_full: Number(dishForm.price_full),
+      price_half: dishForm.has_half_portion ? Number(dishForm.price_half) : null,
+    };
+    try {
+      const response = await fetch(
+        dishEditing
+          ? `/api/admin/menu/${encodeURIComponent(dishEditing)}`
+          : `/api/admin/${encodeURIComponent(restaurantSlug)}/menu`,
+        {
+          method: dishEditing ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not save this dish.");
+      const updated = mapMenuItem(result.menuItem);
+      setMenu((items) => dishEditing
+        ? items.map((item) => item.id === dishEditing ? updated : item)
+        : [...items, updated]);
+      setDishForm(null);
+      setDishEditing(null);
+      setError("");
+      setToast(dishEditing ? `${updated.name} updated.` : `${updated.name} added to the menu.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the menu service.");
+    }
+  };
+
+  const deleteMenuItem = async (item) => {
+    if (!window.confirm(`Delete "${item.name}" from the menu? Existing order snapshots will be retained.`)) return;
+    try {
+      const response = await fetch(`/api/admin/menu/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not delete this dish.");
+      setMenu((items) => items.filter((entry) => entry.id !== item.id));
+      setToast(`${item.name} deleted.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the menu service.");
+    }
+  };
+
+  const addWalkInItem = async (table) => {
+    const quantity = Number(walkInItem.quantity);
+    const unitPrice = Number(walkInItem.unitPrice);
+    if (!walkInItem.name.trim() || !(unitPrice > 0) || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+      return setError("Enter a walk-in item name, positive price, and quantity from 1 to 99.");
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: table.sessionId,
+          items: [{
+            walkInName: walkInItem.name.trim(),
+            unitPrice,
+            isVeg: walkInItem.isVeg,
+            portion: "full",
+            quantity,
+          }],
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not add the walk-in item.");
+      const newRound = result.round;
+      const uiItems = newRound.order_items.map((item) => ({
+        n: item.item_name,
+        veg: item.is_veg,
+        q: item.quantity,
+        p: Number(item.unit_price),
+        portion: item.portion,
+      }));
+      setTables((current) => current.map((item) => item.id === table.id ? {
+        ...item,
+        rounds: [...item.rounds, uiItems],
+        apiRounds: [...(item.apiRounds || []), newRound],
+        runningBill: null,
+      } : item));
+      setWalkInItem({ name: "", unitPrice: "", quantity: "1", isVeg: true });
+      setWalkInOpen(false);
+      setError("");
+      setToast(`Walk-in item added as Round ${newRound.round_number}.`);
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the order service.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadQr = (table) => {
+    const svg = qrRefs.current.get(table.id)?.querySelector("svg");
+    if (!svg) return setError("The QR code is not ready yet. Try again in a moment.");
+    const qrMarkup = `<svg x="90" y="132" width="240" height="240" viewBox="${escapeXml(svg.getAttribute("viewBox") || "0 0 176 176")}" shape-rendering="crispEdges">${svg.innerHTML}</svg>`;
+    const cardSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="590" viewBox="0 0 420 590"><rect x="2" y="2" width="416" height="586" rx="18" fill="#fff" stroke="#1C1917" stroke-width="4"/><text x="210" y="56" text-anchor="middle" font-family="Arial,sans-serif" font-size="21" font-weight="700" fill="#EA580C">${escapeXml(restaurantName)}</text><text x="210" y="110" text-anchor="middle" font-family="Arial,sans-serif" font-size="40" font-weight="800" fill="#1C1917">TABLE #${escapeXml(pad(table.n))}</text>${qrMarkup}<rect x="72" y="395" width="276" height="52" rx="10" fill="#1C1917"/><text x="210" y="430" text-anchor="middle" font-family="monospace" font-size="25" font-weight="700" letter-spacing="3" fill="#fff">PIN: ${escapeXml(table.pin)}</text><text x="210" y="490" text-anchor="middle" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#1C1917">Scan to Order &amp; Pay</text><text x="210" y="520" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#57534e">Enter the PIN printed above</text></svg>`;
+    const blob = new Blob([cardSvg], { type: "image/svg+xml;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `table-${pad(table.n)}-tent-card.svg`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
+  const downloadPdf = (payload) => {
+    try {
+      downloadGstInvoicePdf(payload);
+    } catch (pdfError) {
+      setError(pdfError.message || "Could not generate the GST receipt PDF.");
+    }
+  };
+
+  const downloadTableBill = (table, bill) => downloadPdf({
+    restaurant,
+    table: { table_number: table.n },
+    session: { id: table.sessionId, guestName: table.guests ? "Guest" : "" },
+    rounds: table.apiRounds || [],
+    invoice: null,
+    bill: { subtotal: bill.sub, discount: bill.disc, cgst: bill.half, sgst: bill.sgst, grandTotal: bill.total },
+  });
+
+  const downloadInvoice = (entry) => {
+    const invoice = entry.invoice;
+    const session = invoice.table_sessions;
+    downloadPdf({
+      restaurant,
+      table: { table_number: entry.table },
+      session,
+      rounds: session?.order_rounds || [],
+      invoice,
+      bill: {
+        subtotal: invoice.subtotal,
+        discount: invoice.discount_amount,
+        cgst: invoice.cgst_amount,
+        sgst: invoice.sgst_amount,
+        grandTotal: invoice.grand_total,
+      },
+    });
+  };
+
+  const menuList = menu.filter((d) => (cat === "All" || d.cat === cat) && d.name.toLowerCase().includes(q.toLowerCase()));
+  const categories = ["All", ...new Set(menu.map((item) => item.cat))];
+  const kpis = [
+    ["Today’s Revenue", R(revenue), "+14% vs yesterday", TrendingUp, "text-[#16A34A]"],
+    ["Active Tables", `${occ} / ${tables.length}`, "Occupied", Armchair, "text-[#D97706]"],
+    ["Total Orders Today", String(metrics.totalOrders || 0), "Across all tables", ChefHat, "text-[#EA580C]"],
+    ["Pending Cash/UPI Bills", R(pending), `${tables.filter((t) => t.status === "bill").length} bill requests`, IndianRupee, "text-red-600"],
+  ];
+
+  return (
+    <div className={`min-h-screen bg-[#FAFAF9] text-[#1C1917] md:flex ${view === "qr" ? "qr-print-view" : ""}`}>
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-[#E7E5E4] bg-white p-4 md:flex print:hidden">
+        <div className="mb-6 flex items-center gap-2"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EA580C] text-white"><QrCode size={22} /></span><div><p className="font-black leading-none">TableTap</p><p className="text-xs text-stone-500">Owner Admin</p></div></div>
+        <nav className="space-y-1">{NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 font-bold ${view === k ? "bg-orange-50 text-[#EA580C]" : "text-stone-600 hover:bg-stone-100"}`}><Ic size={20} />{l}</button>)}</nav>
+        <p className="mt-auto text-xs text-stone-400">{restaurantName}<br />Live database sync</p>
+        <button onClick={logout} className="mt-3 flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2.5 text-sm font-bold text-stone-700 hover:bg-stone-50"><LogOut size={17} />Logout</button>
+      </aside>
+
+      <div className="min-w-0 flex-1 pb-24 md:pb-8">
+        <header className="space-y-4 p-4 md:p-6 print:hidden">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-3 rounded-2xl border border-[#E7E5E4] bg-white px-4 py-2.5"><Store size={22} className="text-[#EA580C]" /><div><p className="font-extrabold leading-tight">{restaurantName}</p><p className="text-xs text-stone-500">GSTIN: {gstin || "Not configured"}</p></div></div>
+            <button onClick={logout} className="ml-auto flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-bold hover:bg-stone-50"><LogOut size={17} />Logout</button>
+            <button onClick={refreshTables} className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-bold hover:bg-stone-50"><RefreshCw size={17} />Refresh</button>
+            <div className="ml-auto flex items-center gap-3 rounded-2xl border border-[#E7E5E4] bg-white px-4 py-2.5">
+              <span className="relative flex h-3 w-3"><span className={`absolute h-full w-full rounded-full ${open ? "animate-ping bg-emerald-400" : ""}`} /><span className={`relative h-3 w-3 rounded-full ${open ? "bg-[#16A34A]" : "bg-stone-400"}`} /></span>
+              <span className="text-sm font-bold">{open ? "Store Open • Accepting QR Orders" : "Store Closed • QR Orders Paused"}</span>
+              <Toggle on={open} set={setRestaurantOpen} label="Restaurant open for orders" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {kpis.map(([l, v, s, Ic, c]) => <Card key={l} cls="p-4"><div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-wide text-stone-500">{l}</p><Ic size={18} className={c} /></div><p className="mt-1 text-2xl font-black md:text-3xl">{v}</p><p className={`text-xs font-semibold ${c}`}>{s}</p></Card>)}
+          </div>
+        </header>
+
+        <main className="px-4 md:px-6">
+          {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 font-semibold text-red-700 print:hidden">{error}</p>}
+          {view === "tables" && (
+            <section>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto text-xl font-black">Live Table Status</h2>
+                <button onClick={rotateAllPins} className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-bold"><RefreshCw size={16} />Rotate All PINs</button>
+                <button onClick={createTable} className="flex items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2 text-sm font-extrabold text-white"><Plus size={17} />Add Table</button>
+              </div>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
+                {tables.map((t) => {
+                  const c = calc(t), mins = Math.floor((now - t.since) / 60000), rounds = t.rounds.filter((r) => r.length).length;
+                  const sty = t.status === "free" ? "border-[#16A34A]" : t.status === "occupied" ? "border-[#D97706]" : "border-red-600 animate-pulse bg-red-50";
+                  const badge = t.status === "free" ? ["Free", "bg-emerald-100 text-emerald-800"] : t.status === "occupied" ? ["Occupied • Dining", "bg-amber-100 text-amber-800"] : ["Bill Requested", "bg-red-600 text-white"];
+                  return (
+                    <div key={t.n} onClick={() => t.status !== "free" && setSel(t.n)} className={`rounded-2xl border-2 p-4 ${t.status === "free" ? "bg-white" : "cursor-pointer bg-white hover:shadow-md"} ${sty}`}>
+                      <div className="flex items-start justify-between gap-1"><p className="text-xl font-black">Table #{pad(t.n)}</p></div>
+                      <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${badge[1]}`}>{badge[0]}</span>
+                      {t.status === "free" ? (
+                        <div className="mt-3"><p className="text-sm text-stone-500">Table PIN</p><p className="font-mono text-2xl font-black tracking-[0.2em] text-[#16A34A]">{t.pin}</p>
+                          <button onClick={(event) => { event.stopPropagation(); deleteTable(t); }} className="mt-3 flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"><Trash2 size={14} />Delete Table</button>
+                        </div>
+                      ) : t.status === "bill" ? (
+                        <div className="mt-3"><p className="text-sm text-red-700">Total payable</p><p className="text-2xl font-black text-red-700">{R(c.total)}</p><p className="text-xs text-stone-600">{t.guests} guests • {mins} min • {rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
+                      ) : (
+                        <div className="mt-3 space-y-0.5 text-sm text-stone-600"><p className="text-2xl font-black text-[#1C1917]">{R(c.sub)}</p><p className="flex items-center gap-1"><Users size={14} />{t.guests} guests</p><p className="flex items-center gap-1"><Timer size={14} />{mins} min</p><p>{rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {view === "menu" && (
+            <section>
+              <div className="mb-3 flex flex-wrap items-center gap-3">
+                <h2 className="mr-auto text-xl font-black">Live Menu</h2>
+                <div className="relative w-full sm:w-64"><Search size={16} className="absolute left-3 top-3 text-stone-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search dishes…" className={inp + " pl-9"} /></div>
+                <button onClick={() => openDishForm()} className="flex items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2.5 text-sm font-extrabold text-white"><Plus size={17} />Add New Dish</button>
+              </div>
+              <div className="mb-3 flex gap-2 overflow-x-auto pb-1">{categories.map((c) => <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full border px-4 py-1.5 text-sm font-bold ${cat === c ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}>{c}</button>)}</div>
+              <div className="space-y-2">
+                {menuList.length === 0 && <p className="py-10 text-center text-stone-500">No dishes found.</p>}
+                {menuList.map((d) => (
+                  <Card key={d.id} cls={`flex flex-wrap items-center gap-3 p-3 ${d.stock ? "" : "bg-stone-50"}`}>
+                    <div className={`flex min-w-[200px] flex-1 items-center gap-3 ${d.stock ? "" : "opacity-50"}`}>
+                      <VegMark veg={d.veg} /><div><p className="font-extrabold">{d.name}</p><span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">{d.cat}</span></div>
+                    </div>
+                    <div className={`text-sm ${d.stock ? "" : "opacity-50"}`}><p>{d.half !== null && <span className="mr-3 text-stone-500">Half <b className="text-[#1C1917]">{R(d.half)}</b></span>}<span className="text-stone-500">{d.half !== null ? "Full" : "Price"} <b className="text-[#1C1917]">{R(d.full)}</b></span></p></div>
+                    {!d.stock && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-xs font-bold text-stone-600">Hidden from QR Menu</span>}
+                    <div className="ml-auto flex items-center gap-3">
+                      <span className={`text-xs font-bold ${d.stock ? "text-[#16A34A]" : "text-stone-500"}`}>{d.stock ? "In Stock" : "Sold Out"}</span>
+                      <Toggle on={d.stock} set={async (value) => {
+                        if (await updateMenuItem(d.id, { is_available: value })) {
+                          setMenu((items) => items.map((item) => item.id === d.id ? { ...item, stock: value } : item));
+                        }
+                      }} label={`${d.name} in stock`} />
+                      <button aria-label={`Edit ${d.name}`} onClick={() => openDishForm(d)} className="flex items-center gap-1 rounded-lg p-2 text-xs font-bold text-stone-600 hover:bg-stone-100"><Pencil size={16} />Edit Dish</button>
+                      <button aria-label={`Delete ${d.name}`} onClick={() => deleteMenuItem(d)} className="flex items-center gap-1 rounded-lg p-2 text-xs font-bold text-red-600 hover:bg-red-50"><Trash2 size={16} />Delete Dish</button>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {view === "qr" && (
+            <section>
+              <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
+                <h2 className="mr-auto text-xl font-black">Table QR Tent Cards</h2>
+                <button onClick={() => window.print()} className="flex items-center gap-1.5 rounded-xl bg-[#EA580C] px-4 py-2.5 text-sm font-extrabold text-white"><Printer size={18} /> Print All QR Tent Cards</button>
+              </div>
+              <div className="qr-print-cards grid gap-4 sm:grid-cols-2 xl:grid-cols-3 print:grid-cols-2">
+                {tables.map((t) => (
+                  <div key={t.n} className="qr-print-card break-inside-avoid rounded-2xl border-2 border-[#1C1917] bg-white p-5 text-center">
+                    <p className="flex items-center justify-center gap-1.5 text-sm font-extrabold uppercase tracking-wider text-[#EA580C]"><ChefHat size={16} />{restaurantName}</p>
+                    <p className="mt-1 text-4xl font-black">TABLE #{pad(t.n)}</p>
+                    <div ref={(element) => { if (element) qrRefs.current.set(t.id, element); else qrRefs.current.delete(t.id); }} className="mx-auto my-3 w-44">
+                      {origin && <QRCodeSVG value={urlFor(origin, restaurantSlug, t.n)} size={176} level="H" includeMargin title={`Table ${pad(t.n)} check-in QR code`} />}
+                    </div>
+                    <p className="inline-block rounded-lg bg-[#1C1917] px-4 py-1.5 font-mono text-lg font-black tracking-widest text-white">Session PIN: {t.pin}</p>
+                    <p className="mt-2 text-base font-extrabold">Scan to Order &amp; Pay</p>
+                    <p className="text-xs text-stone-500">1. Scan • 2. Enter the PIN • 3. Order &amp; pay by UPI or cash</p>
+                    <div className="mt-3 flex gap-2 print:hidden">
+                      <button onClick={() => downloadQr(t)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E7E5E4] py-2 text-sm font-bold hover:bg-stone-50"><Download size={15} /> Download SVG</button>
+                      <button onClick={() => rotate(t)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E7E5E4] py-2 text-sm font-bold hover:bg-stone-50"><RefreshCw size={15} /> Regenerate PIN</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {view === "sales" && (() => {
+            const by = (m) => dailyInv.filter((i) => i.mode === m).reduce((s, i) => s + i.total, 0);
+            const tot = revenue || 1, gstT = dailyInv.reduce((s, i) => s + i.gst, 0);
+            const list = inv.filter((i) => pf === "All" || i.bucket === pf);
+            return (
+              <section className="space-y-4">
+                <h2 className="text-xl font-black">Daily Sales &amp; GST Summary</h2>
+                <Card cls="p-5">
+                  <p className="mb-3 text-sm font-bold uppercase tracking-wide text-stone-500">Payment mode breakdown</p>
+                  <div className="flex h-5 overflow-hidden rounded-full bg-stone-100">{["Counter UPI", "Online UPI", "Cash", "Card"].map((m) => <div key={m} style={{ width: `${(by(m) / tot) * 100}%`, background: MODE_COL[m] }} />)}</div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">{["Counter UPI", "Online UPI", "Cash", "Card"].map((m) => { const Ic = MODE_ICON[m]; return <div key={m}><p className="flex items-center gap-1.5 text-sm font-bold"><span className="h-3 w-3 rounded-full" style={{ background: MODE_COL[m] }} /><Ic size={14} />{m}</p><p className="text-xl font-black">{R(by(m))}</p><p className="text-xs text-stone-500">{Math.round((by(m) / tot) * 100)}%</p></div>; })}</div>
+                  <p className="mt-4 border-t border-[#E7E5E4] pt-3 text-sm text-stone-600">Total sales <b className="text-[#1C1917]">{R(revenue)}</b> • GST collected (5%) <b className="text-[#1C1917]">{R2(gstT)}</b> • CGST {R2(gstT / 2)} + SGST {R2(gstT / 2)}</p>
+                </Card>
+                <div className="flex flex-wrap gap-2">{["All", "UPI", "Cash", "Card"].map((m) => <button key={m} onClick={() => setPf(m)} className={`rounded-full border px-4 py-1.5 text-sm font-bold ${pf === m ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}>{m}</button>)}</div>
+                <Card cls="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-left text-sm">
+                    <thead className="border-b border-[#E7E5E4] text-xs uppercase text-stone-500"><tr><th className="p-3">Invoice</th><th>Table</th><th>Paid at</th><th>Mode</th><th className="text-right">GST</th><th className="p-3 text-right">Total</th><th className="p-3">Receipt</th></tr></thead>
+                    <tbody>{list.map((i) => <tr key={i.no} className="border-b border-stone-100 last:border-0"><td className="p-3 font-mono font-bold">{i.no}</td><td>#{pad(i.table)}</td><td>{new Date(i.time).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</td><td><span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: MODE_COL[i.mode] }}>{i.mode}</span></td><td className="text-right">{R2(Number(i.invoice.cgst_amount) + Number(i.invoice.sgst_amount))}</td><td className="p-3 text-right font-extrabold">{R(i.total)}</td><td className="p-3"><button onClick={() => downloadInvoice(i)} className="whitespace-nowrap rounded-lg border border-stone-300 px-2 py-1 font-bold hover:bg-stone-50">Download PDF</button></td></tr>)}</tbody>
+                  </table>
+                  {list.length === 0 && <p className="p-6 text-center text-stone-500">No invoices for this filter.</p>}
+                </Card>
+              </section>
+            );
+          })()}
+          {view === "settings" && (
+            <section className="max-w-2xl space-y-4">
+              <div>
+                <h2 className="text-xl font-black">Restaurant Settings</h2>
+                <p className="mt-1 text-sm text-stone-500">Manage staff access for {restaurantName}. Staff can sign in to the Kitchen Display System.</p>
+              </div>
+              <Card cls="p-5">
+                <h3 className="mb-1 text-lg font-extrabold">Create Staff / Kitchen Login</h3>
+                <p className="mb-4 text-sm text-stone-500">New staff accounts are scoped to this restaurant and can only access the KDS.</p>
+                <form onSubmit={createStaff} className="space-y-3">
+                  <label className="block text-sm font-bold">Full name
+                    <input required minLength={2} maxLength={120} value={staffForm.fullName} onChange={(event) => setStaffForm({ ...staffForm, fullName: event.target.value })} className={inp + " mt-1"} />
+                  </label>
+                  <label className="block text-sm font-bold">Email
+                    <input required type="email" maxLength={254} value={staffForm.email} onChange={(event) => setStaffForm({ ...staffForm, email: event.target.value })} className={inp + " mt-1"} />
+                  </label>
+                  <label className="block text-sm font-bold">Temporary password (12+ characters)
+                    <input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={staffForm.password} onChange={(event) => setStaffForm({ ...staffForm, password: event.target.value })} className={inp + " mt-1"} />
+                  </label>
+                  <label className="block text-sm font-bold">Role
+                    <select value={staffForm.role} onChange={(event) => setStaffForm({ ...staffForm, role: event.target.value })} className={inp + " mt-1"}>
+                      <option value="kitchen">Kitchen</option>
+                      <option value="waiter">Waiter</option>
+                    </select>
+                  </label>
+                  <button disabled={busy} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#EA580C] py-3 font-extrabold text-white disabled:opacity-60"><Plus size={18} />{busy ? "Creating account…" : "Create Staff Account"}</button>
+                </form>
+              </Card>
+            </section>
+          )}
+        </main>
+      </div>
+
+      {dishForm && (
+        <Modal title={dishEditing ? "Edit Dish" : "Add New Dish"} onClose={() => { setDishForm(null); setDishEditing(null); }} wide>
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-bold">Dish name
+                <input value={dishForm.name} onChange={(event) => setDishForm({ ...dishForm, name: event.target.value })} maxLength={150} className={inp + " mt-1"} />
+              </label>
+              <label className="text-sm font-bold">Category
+                <input value={dishForm.category} onChange={(event) => setDishForm({ ...dishForm, category: event.target.value })} maxLength={80} className={inp + " mt-1"} />
+              </label>
+            </div>
+            <label className="block text-sm font-bold">Description
+              <textarea value={dishForm.description} onChange={(event) => setDishForm({ ...dishForm, description: event.target.value })} maxLength={2000} rows={3} className={inp + " mt-1"} />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-bold">Full price (₹)
+                <input type="number" min="0.01" step="0.01" value={dishForm.price_full} onChange={(event) => setDishForm({ ...dishForm, price_full: event.target.value })} className={inp + " mt-1"} />
+              </label>
+              <label className="flex items-center gap-2 self-end rounded-xl border border-stone-200 p-3 text-sm font-bold">
+                <input type="checkbox" checked={dishForm.has_half_portion} onChange={(event) => setDishForm({ ...dishForm, has_half_portion: event.target.checked, price_half: event.target.checked ? dishForm.price_half : "" })} />
+                Offer half portions
+              </label>
+              {dishForm.has_half_portion && <label className="text-sm font-bold">Half price (₹)
+                <input type="number" min="0.01" step="0.01" value={dishForm.price_half} onChange={(event) => setDishForm({ ...dishForm, price_half: event.target.value })} className={inp + " mt-1"} />
+              </label>}
+            </div>
+            <div className="flex flex-wrap gap-4 rounded-xl bg-stone-50 p-3 text-sm font-semibold">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={dishForm.is_veg} onChange={(event) => setDishForm({ ...dishForm, is_veg: event.target.checked })} />Vegetarian</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={dishForm.is_bestseller} onChange={(event) => setDishForm({ ...dishForm, is_bestseller: event.target.checked })} />Bestseller</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={dishForm.is_available} onChange={(event) => setDishForm({ ...dishForm, is_available: event.target.checked })} />Available to order</label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button onClick={() => { setDishForm(null); setDishEditing(null); }} className="rounded-xl border border-stone-300 py-3 font-bold">Cancel</button>
+              <button onClick={saveDish} className="flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] py-3 font-bold text-white"><Check size={17} />Save Dish</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[#E7E5E4] bg-white md:hidden print:hidden">
+        {NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold ${view === k ? "text-[#EA580C]" : "text-stone-500"}`}><Ic size={22} />{l}</button>)}
+      </nav>
+
+      {cur && (() => {
+        const c = discountedBill(calc(cur), discountInput, restaurant.gst_rate);
+        return (
+          <div className="fixed inset-0 z-50 flex justify-end print:hidden">
+            <div className="absolute inset-0 bg-black/40" onClick={() => setSel(null)} />
+            <aside className="relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-[#E7E5E4] p-4">
+                <div><p className="text-xl font-black">Table #{pad(cur.n)} Bill</p><p className="text-sm text-stone-500">{cur.guests} guests • {cur.status === "bill" ? "Bill requested" : "Dining"}</p></div>
+                <button aria-label="Close" onClick={() => setSel(null)} className="rounded-full p-2 hover:bg-stone-100"><X size={22} /></button>
+              </div>
+              <div className="flex-1 space-y-4 overflow-y-auto p-4">
+                {cur.rounds.flat().length === 0 && <p className="rounded-xl bg-stone-50 p-4 text-center text-sm text-stone-500">No items in this session.</p>}
+                {cur.rounds.map((r, ri) => r.length > 0 && (
+                  <div key={ri}><p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#EA580C]">Round {ri + 1}</p>
+                    {r.map((i, k) => <div key={k} className="flex items-center gap-2 py-1.5 text-sm"><VegMark veg={i.veg} /><span className="flex-1">{i.q} × {i.n}{i.portion ? ` (${i.portion})` : ""}</span><b>{R(i.q * i.p)}</b></div>)}</div>
+                ))}
+                <div className="border-t border-stone-200 pt-3">
+                  <button onClick={() => setWalkInOpen((value) => !value)} className="flex items-center gap-1.5 rounded-lg border border-stone-300 px-3 py-2 text-sm font-bold"><Plus size={16} />Add Walk-In Item</button>
+                  {walkInOpen && (
+                    <div className="mt-3 space-y-2 rounded-xl bg-stone-50 p-3">
+                      <input value={walkInItem.name} onChange={(event) => setWalkInItem({ ...walkInItem, name: event.target.value })} maxLength={150} placeholder="Item name" className={inp} />
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-xs font-bold">Unit price (₹)<input type="number" min="0.01" step="0.01" value={walkInItem.unitPrice} onChange={(event) => setWalkInItem({ ...walkInItem, unitPrice: event.target.value })} className={inp + " mt-1"} /></label>
+                        <label className="text-xs font-bold">Quantity<input type="number" min="1" max="99" step="1" value={walkInItem.quantity} onChange={(event) => setWalkInItem({ ...walkInItem, quantity: event.target.value })} className={inp + " mt-1"} /></label>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={walkInItem.isVeg} onChange={(event) => setWalkInItem({ ...walkInItem, isVeg: event.target.checked })} />Vegetarian</label>
+                      <button disabled={busy || !cur.sessionId} onClick={() => addWalkInItem(cur)} className="w-full rounded-lg bg-[#EA580C] py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy ? "Adding…" : "Add to Order"}</button>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1 border-t-2 border-dashed border-stone-200 pt-3 text-sm">
+                  <p className="flex justify-between"><span>Subtotal</span><b>{R2(c.sub)}</b></p>
+                  {c.disc > 0 && <p className="flex justify-between text-[#16A34A]"><span>Discount</span><b>− {R2(c.disc)}</b></p>}
+                  <p className="flex justify-between text-stone-600"><span>CGST (2.5%)</span><span>{R2(c.half)}</span></p>
+                  <p className="flex justify-between text-stone-600"><span>SGST (2.5%)</span><span>{R2(c.sgst)}</span></p>
+                  <p className="flex justify-between pt-1 text-xl font-black"><span>Grand Total</span><span>{R(c.total)}</span></p>
+                </div>
+              </div>
+              <div className="space-y-2 border-t border-[#E7E5E4] p-4">
+                <label className="block text-sm font-bold">Manual discount (₹)
+                  <input type="number" min="0" max={calc(cur).sub} step="0.01" value={discountInput} onChange={(event) => setDiscountInput(event.target.value)} className={inp + " mt-1"} />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button disabled={!calc(cur).sub} onClick={() => settle(cur, "cash", "Cash", Number(discountInput))} className="flex items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white disabled:opacity-40"><Banknote size={18} /> Mark Paid — Cash</button>
+                  <button disabled={!calc(cur).sub} onClick={() => settle(cur, "counter_upi", "Counter UPI", Number(discountInput))} className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EA580C] py-3 text-sm font-extrabold text-white disabled:opacity-40"><Smartphone size={18} /> Mark Paid — Counter UPI</button>
+                </div>
+                  <button onClick={() => downloadTableBill(cur, c)} className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#1C1917] py-3 text-sm font-extrabold"><Download size={18} /> Download GST Receipt (PDF)</button>
+                  <button onClick={() => {
+                    setReceiptData({
+                      restaurant,
+                      table: { table_number: cur.n },
+                      session: { id: cur.sessionId, guestName: cur.guests ? "Guest" : "" },
+                      rounds: cur.apiRounds || [],
+                      invoice: null,
+                      bill: { subtotal: c.sub, discount: c.disc, cgst: c.half, sgst: c.sgst, grandTotal: c.total },
+                    });
+                    setReceipt(true);
+                  }} className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-300 py-2.5 text-sm font-bold"><Receipt size={18} /> Preview Bill</button>
+              </div>
+            </aside>
+          </div>
+        );
+      })()}
+
+      {receipt && receiptData && (() => {
+        const bill = receiptData.bill;
+        const items = (receiptData.rounds || []).flatMap((round) => round.order_items || round.items || []);
+        return (
+        <Modal title={receiptData.invoice ? "GST Receipt Preview" : "Unpaid GST Bill Preview"} onClose={() => setReceipt(false)}>
+          <div className="rounded-xl border border-dashed border-stone-400 p-4 font-mono text-xs">
+            <p className="text-center text-base font-black">{restaurantName.toUpperCase()}</p><p className="text-center">GSTIN: {gstin || "Not configured"}</p><p className="text-center">{receiptData.invoice ? "TAX INVOICE" : "UNPAID BILL PREVIEW"} • {new Date(receiptData.invoice?.paid_at || Date.now()).toLocaleString("en-IN")}</p>
+            {restaurant.address && <p className="mt-1 text-center">{restaurant.address}</p>}
+            {restaurant.phone && <p className="text-center">Phone: {restaurant.phone}</p>}
+            {receiptData.invoice && <p className="mt-2">Invoice: {receiptData.invoice.invoice_number} • Payment: {paymentDetails(receiptData.invoice.payment_method).mode}</p>}
+            <p className="mt-2">Table #{pad(receiptData.table.table_number)} • Guests: {receiptData.session?.guestName || receiptData.session?.guest_name || "—"}</p><hr className="my-2 border-stone-400" />
+            {items.map((item, k) => {
+              const quantity = Number(item.quantity ?? item.q ?? 0);
+              const unitPrice = Number(item.unit_price ?? item.p ?? 0);
+              return <p key={item.id || k} className="flex justify-between"><span>{quantity} x {item.item_name || item.name}{item.portion ? ` (${item.portion})` : ""}</span><span>{R2(quantity * unitPrice)}</span></p>;
+            })}
+            <hr className="my-2 border-stone-400" />
+            <p className="flex justify-between"><span>Subtotal</span><span>{R2(bill.subtotal)}</span></p>
+            {Number(bill.discount) > 0 && <p className="flex justify-between"><span>Discount</span><span>-{R2(bill.discount)}</span></p>}
+            <p className="flex justify-between"><span>CGST 2.5%</span><span>{R2(bill.cgst)}</span></p><p className="flex justify-between"><span>SGST 2.5%</span><span>{R2(bill.sgst)}</span></p>
+            <p className="mt-1 flex justify-between text-sm font-black"><span>GRAND TOTAL</span><span>{R(bill.grandTotal)}</span></p>
+            <p className="mt-3 text-center">{receiptData.invoice ? "Thank you! Visit again." : "This is an unpaid bill preview, not a tax invoice."}</p>
+          </div>
+          <button onClick={() => downloadPdf(receiptData)} className="mt-3 w-full rounded-xl bg-[#16A34A] py-3 font-bold text-white">Download GST Receipt (PDF)</button>
+          <button onClick={() => setReceipt(false)} className="mt-3 w-full rounded-xl bg-[#1C1917] py-3 font-bold text-white">Close</button>
+        </Modal>);
+      })()}
+
+      {toast && <div className="fixed inset-x-0 bottom-20 z-[70] flex justify-center px-4 md:bottom-6 print:hidden"><div className="max-w-md rounded-2xl bg-[#1C1917] px-5 py-3 text-sm font-semibold text-white shadow-2xl">{toast}</div></div>}
+    </div>
+  );
+}
+
+export default App;
