@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { ChefHat, Moon, Sun, Volume2, VolumeX, ChevronDown, ChevronUp, Check, Flame, Clock, Utensils, BellRing, AlertTriangle, CheckCheck, Layers, LogOut, RefreshCw, ShoppingBag, Car } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import useLiveSync from "../hooks/useLiveSync";
+import LanguageToggle from "./LanguageToggle";
+import { getStoredLang, setStoredLang, getDishName, t as tr } from "../lib/i18n";
 
 const fmt = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 const VegMark = ({ veg }) => (
@@ -11,7 +13,6 @@ const VegMark = ({ veg }) => (
     <span className={`h-3 w-3 rounded-full ${veg ? "bg-green-600" : "bg-red-600"}`} />
   </span>
 );
-const TABS = [["all", "All Active"], ["new", "New"], ["preparing", "Preparing"], ["ready", "Ready"]];
 const SOUND_STORAGE_KEY = "tabletap-kds-sound";
 
 function App() {
@@ -21,6 +22,7 @@ function App() {
   const [restaurantSlug, setRestaurantSlug] = useState("");
   const [now, setNow] = useState(Date.now());
   const [dk, setDk] = useState(true);
+  const [lang, setLang] = useState("en");
   const [sound, setSound] = useState(true);
   const [audioState, setAudioState] = useState("suspended");
   const [refreshing, setRefreshing] = useState(false);
@@ -108,6 +110,7 @@ function App() {
   useEffect(() => {
     const saved = window.localStorage.getItem("tabletap-kds-theme");
     if (saved === "light" || saved === "dark") setDk(saved === "dark");
+    setLang(getStoredLang());
   }, []);
   useEffect(() => {
     window.localStorage.setItem("tabletap-kds-theme", dk ? "dark" : "light");
@@ -216,8 +219,10 @@ function App() {
         id: item.id,
         q: item.quantity,
         n: item.item_name,
+        nameHi: item.menu_items?.name_hi || null,
         veg: item.is_veg,
         portion: item.portion === "half" ? "Half" : item.portion === "full" ? "Full" : null,
+        modifiers: Array.isArray(item.selected_modifiers) ? item.selected_modifiers : [],
         done: item.is_plated,
       })),
       note: round.kitchen_notes || "",
@@ -252,6 +257,9 @@ function App() {
     if (next) {
       void playChime({ volume: 0.16, resume: true });
     }
+  };
+  const handleLangChange = (nextLang) => {
+    setLang(setStoredLang(nextLang));
   };
   const testSound = () => {
     void playChime({ volume: 0.24, resume: true });
@@ -328,8 +336,9 @@ function App() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-2 bg-saffron text-white font-extrabold rounded-xl px-3.5 py-2 text-lg"><ChefHat size={22} /> TableTap KDS</span>
           <div><p className="text-xl font-black leading-tight">{restaurantName}</p>
-            <p className="flex items-center gap-2 text-sm font-semibold text-emerald-400"><span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" /></span>LIVE • Auto-refreshing</p></div>
-          <button onClick={() => setDk(!dk)} aria-pressed={dk} className={`ml-auto flex items-center gap-2 rounded-xl border px-4 py-3 font-bold ${dk ? "border-[#292524] bg-[#171412] text-stone-300" : "border-stone-300 bg-white text-stone-700"}`}>{dk ? <Sun size={20} /> : <Moon size={20} />} {dk ? "Light mode" : "Dark mode"}</button>
+            <p className="flex items-center gap-2 text-sm font-semibold text-emerald-400"><span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" /></span>LIVE • {tr(lang, "kdsTitle")}</p></div>
+          <LanguageToggle lang={lang} onChange={handleLangChange} tone={dk ? "dark" : "light"} layoutId="kds-lang-pill" className="ml-auto" />
+          <button onClick={() => setDk(!dk)} aria-pressed={dk} className={`flex items-center gap-2 rounded-xl border px-4 py-3 font-bold ${dk ? "border-[#292524] bg-[#171412] text-stone-300" : "border-stone-300 bg-white text-stone-700"}`}>{dk ? <Sun size={20} /> : <Moon size={20} />} {dk ? "Light mode" : "Dark mode"}</button>
           <button onClick={refreshNow} className={`flex items-center gap-2 rounded-xl border px-4 py-3 font-bold ${C.tab}`}><RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />Refresh</button>
           <button onClick={logout} className={`flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${C.tab}`}><LogOut size={18} />Logout</button>
         </div>
@@ -341,17 +350,17 @@ function App() {
           <Pill icon={<CheckCheck size={26} />} label="Served Today" val={served} color="text-emerald-600" />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {TABS.map(([k, l]) => (
+          {[["all", tr(lang, "all")], ["new", tr(lang, "newStatus")], ["preparing", tr(lang, "preparingStatus")], ["ready", tr(lang, "readyStatus")]].map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)} className={`relative rounded-xl border px-4 py-2.5 text-sm font-extrabold sm:px-5 sm:py-3 sm:text-base ${tab === k ? "text-white" : C.tab}`}>
               {tab === k && <motion.span layoutId="kds-filter" className="absolute inset-0 rounded-xl bg-saffron" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <span className="relative">{l} <span className="opacity-75 tabular-nums">{k === "all" ? tickets.length : cnt(k)}</span></span></button>
           ))}
           <div className="flex flex-wrap gap-1.5">
             {[
-              ["all", "All Types"],
-              ["dine_in", "Dine-In"],
-              ["takeaway", "Parcel"],
-              ["car_dine_in", "Car"],
+              ["all", tr(lang, "all")],
+              ["dine_in", tr(lang, "dineIn")],
+              ["takeaway", tr(lang, "parcel")],
+              ["car_dine_in", tr(lang, "carDineIn")],
             ].map(([key, label]) => (
               <button
                 key={key}
@@ -376,7 +385,7 @@ function App() {
                 className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-100 px-3.5 py-2 text-xs font-extrabold text-amber-900 transition hover:bg-amber-200"
               >
                 <BellRing size={14} />
-                Tap to enable audio
+                {tr(lang, "tapToEnableAudio")}
               </button>
             )}
             <button
@@ -386,9 +395,9 @@ function App() {
               className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold disabled:opacity-45 ${C.tab}`}
             >
               <Volume2 size={16} />
-              Test Sound
+              {tr(lang, "testSound")}
             </button>
-            <button onClick={toggleSound} aria-pressed={sound} className={`flex min-h-[44px] items-center gap-2 rounded-xl border-2 px-4 py-2.5 font-bold ${sound ? "border-emerald-600 text-emerald-600" : C.tab}`}>{sound ? <Volume2 size={20} /> : <VolumeX size={20} />} Sound Alert: {sound ? "ON" : "OFF"}</button>
+            <button onClick={toggleSound} aria-pressed={sound} className={`flex min-h-[44px] items-center gap-2 rounded-xl border-2 px-4 py-2.5 font-bold ${sound ? "border-emerald-600 text-emerald-600" : C.tab}`}>{sound ? <Volume2 size={20} /> : <VolumeX size={20} />} {sound ? tr(lang, "soundOn") : tr(lang, "soundOff")}</button>
           </div>
         </div>
       </header>
@@ -397,22 +406,22 @@ function App() {
 
       <section className={`mx-4 mt-4 rounded-2xl border ${C.panel}`}>
         <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-4 py-3 text-left" aria-expanded={open}>
-          <Utensils size={20} className="text-[#EA580C]" /><span className="text-lg font-black">All-Day Dish Summary</span>
-          <span className={`text-sm ${C.sub}`}>pending across active tickets</span>
+          <Utensils size={20} className="text-[#EA580C]" /><span className="text-lg font-black">{tr(lang, "allDaySummary")}</span>
+          <span className={`text-sm ${C.sub}`}>{tr(lang, "pendingPlates")}</span>
           <span className="ml-auto">{open ? <ChevronUp /> : <ChevronDown />}</span>
         </button>
         {open && (
           <div className="flex flex-wrap gap-2 px-4 pb-4">
-            {summary.length === 0 && <p className={C.sub}>Nothing pending. Kitchen is clear!</p>}
+            {summary.length === 0 && <p className={C.sub}>{tr(lang, "noPendingDishes")}</p>}
             {summary.map((dish) => (
-              <span key={dish.name} className={`flex items-center gap-2 rounded-xl px-3 py-2 text-lg font-bold ${C.ok}`}><VegMark veg={dish.isVeg} />{dish.name}: <b className="text-[#EA580C] text-2xl tabular-nums">{dish.quantity}</b></span>
+              <span key={dish.name} className={`flex items-center gap-2 rounded-xl px-3 py-2 text-lg font-bold ${C.ok}`}><VegMark veg={dish.isVeg} />{getDishName(dish, lang)}: <b className="text-[#EA580C] text-2xl tabular-nums">{dish.quantity}</b></span>
             ))}
           </div>
         )}
       </section>
 
       <main className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-        {shown.length === 0 && <p className={`col-span-full py-20 text-center text-2xl font-bold ${C.sub}`}>No tickets in this view.</p>}
+        {shown.length === 0 && <p className={`col-span-full py-20 text-center text-2xl font-bold ${C.sub}`}>{tr(lang, "noActiveTickets")}</p>}
         <AnimatePresence mode="popLayout">
         {shown.map((t) => {
           const s = el(t);
@@ -460,17 +469,35 @@ function App() {
                       <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 ${it.done ? "bg-emerald-600 border-emerald-600 text-white" : dk ? "border-stone-500" : "border-stone-300"}`}>{it.done && <Check size={20} strokeWidth={4} />}</span>
                       <VegMark veg={it.veg} />
                       <span className="rounded-lg bg-[#EA580C] px-2.5 py-0.5 text-xl font-black text-white tabular-nums">{it.q}x</span>
-                      <span className={`flex-1 text-xl font-extrabold leading-tight ${it.done ? "line-through" : ""}`}>{it.n}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block text-xl font-extrabold leading-tight ${it.done ? "line-through" : ""}`}>{getDishName({ name: it.n, name_hi: it.nameHi }, lang)}</span>
+                        {it.modifiers?.length > 0 && (
+                          <span className="mt-1 flex flex-wrap gap-1.5">
+                            {it.modifiers.map((mod, mi) => (
+                              <span
+                                key={`${mod.id || mod.label}-${mi}`}
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-black uppercase tracking-wide ${
+                                  dk
+                                    ? "border-amber-400/70 bg-amber-400/20 text-amber-200"
+                                    : "border-[#6B214F]/50 bg-[#FDF2F8] text-[#6B214F]"
+                                }`}
+                              >
+                                {mod.label}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                       {it.portion && <span className={`rounded-md px-2 py-0.5 text-sm font-bold ${C.ok}`}>{it.portion}</span>}
                     </button>
                   </li>
                 ))}
               </ul>
-              {t.note && <div className={`mx-3 mb-3 flex items-start gap-2 rounded-xl border-l-4 px-3 py-2 text-lg font-extrabold ${C.note}`}><AlertTriangle size={20} className="mt-0.5 shrink-0" /><span>Chef Note: {t.note}</span></div>}
+              {t.note && <div className={`mx-3 mb-3 flex items-start gap-2 rounded-xl border-l-4 px-3 py-2 text-lg font-extrabold ${C.note}`}><AlertTriangle size={20} className="mt-0.5 shrink-0" /><span>{tr(lang, "kitchenNotes")}: {t.note}</span></div>}
               <div className="p-3 pt-0">
-                {t.status === "new" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl bg-[#EA580C] text-xl font-black text-white active:scale-[.98]">Accept &amp; Start Cooking</button>}
-                {t.status === "preparing" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl bg-[#16A34A] text-xl font-black text-white active:scale-[.98]">Mark Ready for Waiter</button>}
-                {t.status === "ready" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl border-[3px] border-emerald-600 text-xl font-black text-emerald-600 active:scale-[.98]">Served / Clear Ticket</button>}
+                {t.status === "new" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl bg-[#EA580C] text-xl font-black text-white active:scale-[.98]">{tr(lang, "startCooking")}</button>}
+                {t.status === "preparing" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl bg-[#16A34A] text-xl font-black text-white active:scale-[.98]">{tr(lang, "markReady")}</button>}
+                {t.status === "ready" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl border-[3px] border-emerald-600 text-xl font-black text-emerald-600 active:scale-[.98]">{tr(lang, "markServed")}</button>}
               </div>
             </motion.article>
           );

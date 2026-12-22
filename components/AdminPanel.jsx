@@ -11,6 +11,8 @@ import ReportsPanel from "./admin/ReportsPanel";
 import AuditLogView from "./admin/AuditLogView";
 import QuickOrderModal from "./admin/QuickOrderModal";
 import ReceiptActionsBar from "./receipts/ReceiptActionsBar";
+import DishThumbnail from "./DishThumbnail";
+import { isValidHttpsImageUrl } from "../lib/media";
 import { getOrderMeta } from "../lib/order-labels";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
@@ -55,6 +57,7 @@ const calc = (t) => {
 };
 const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["reports", "Reports", BarChart3], ["audit", "Audit Log", ShieldAlert], ["settings", "Settings", Settings]];
 const VOID_REASON_CHIPS = ["Guest changed mind", "Wrong entry", "Kitchen out of stock", "Quality issue"];
+const MODIFIER_PRESETS = ["Jain", "Less Spicy", "Extra Butter", "No Onion-Garlic", "Extra Cheese"];
 const MODE_ICON = { "Counter UPI": Smartphone, "Online UPI": Smartphone, Cash: Banknote, Card: CreditCard };
 const MODE_COL = { "Counter UPI": "#EA580C", "Online UPI": "#F97316", Cash: "#16A34A", Card: "#78716C" };
 const paymentDetails = (method) => {
@@ -70,9 +73,13 @@ const paymentDetails = (method) => {
 const mapMenuItem = (item) => ({
   id: item.id,
   name: item.name,
+  nameHi: item.name_hi || "",
   veg: item.is_veg,
   cat: item.category,
+  catHi: item.category_hi || "",
   description: item.description || "",
+  descriptionHi: item.description_hi || "",
+  imageUrl: item.image_url || "",
   bestseller: item.is_bestseller,
   hasHalf: item.has_half_portion,
   half: item.price_half === null ? null : Number(item.price_half),
@@ -80,11 +87,21 @@ const mapMenuItem = (item) => ({
   stock: item.is_available,
   dailyStockLimit: item.daily_stock_limit ?? null,
   dailyStockRemaining: item.daily_stock_remaining ?? null,
+  modifiers: (item.item_modifiers || []).map((mod) => ({
+    id: mod.id,
+    label: mod.label,
+    extra_price: Number(mod.extra_price || 0),
+    is_active: mod.is_active !== false,
+  })),
 });
 const blankDish = () => ({
   name: "",
+  name_hi: "",
   category: "",
+  category_hi: "",
   description: "",
+  description_hi: "",
+  image_url: "",
   is_veg: true,
   is_bestseller: false,
   has_half_portion: false,
@@ -93,6 +110,7 @@ const blankDish = () => ({
   is_available: true,
   daily_stock_limit: "",
   daily_stock_remaining: "",
+  modifiers: [],
 });
 const discountedBill = (bill, discount, gstRate) => {
   const subtotalCents = Math.round(Number(bill.sub) * 100);
@@ -145,6 +163,8 @@ function App() {
   const [q, setQ] = useState("");
   const [dishForm, setDishForm] = useState(null);
   const [dishEditing, setDishEditing] = useState(null);
+  const [newModLabel, setNewModLabel] = useState("");
+  const [newModPrice, setNewModPrice] = useState("");
   const [dailyInv, setDailyInv] = useState([]);
   const [busy, setBusy] = useState(false);
   const [pf, setPf] = useState("All");
@@ -207,6 +227,7 @@ function App() {
         q: item.quantity,
         p: Number(item.unit_price),
         portion: item.portion,
+        modifiers: Array.isArray(item.selected_modifiers) ? item.selected_modifiers : [],
       }))),
       apiRounds: table.rounds,
       orderType: "dine_in",
@@ -235,6 +256,7 @@ function App() {
           q: item.quantity,
           p: Number(item.unit_price),
           portion: item.portion,
+          modifiers: Array.isArray(item.selected_modifiers) ? item.selected_modifiers : [],
         })),
       ),
       apiRounds: order.rounds || [],
@@ -547,8 +569,12 @@ function App() {
     setDishEditing(item?.id || null);
     setDishForm(item ? {
       name: item.name,
+      name_hi: item.nameHi || "",
       category: item.cat,
+      category_hi: item.catHi || "",
       description: item.description,
+      description_hi: item.descriptionHi || "",
+      image_url: item.imageUrl || "",
       is_veg: item.veg,
       is_bestseller: item.bestseller,
       has_half_portion: item.hasHalf,
@@ -557,7 +583,10 @@ function App() {
       is_available: item.stock,
       daily_stock_limit: item.dailyStockLimit === null ? "" : String(item.dailyStockLimit),
       daily_stock_remaining: item.dailyStockRemaining === null ? "" : String(item.dailyStockRemaining),
+      modifiers: (item.modifiers || []).map((mod) => ({ ...mod })),
     } : blankDish());
+    setNewModLabel("");
+    setNewModPrice("");
   };
 
   const resetDailyStock = async () => {
@@ -592,15 +621,31 @@ function App() {
     if (parsedLimit !== null && parsedRemaining !== null && (!Number.isInteger(parsedRemaining) || parsedRemaining < 0 || parsedRemaining > parsedLimit)) {
       return setError(`Remaining stock must be between 0 and ${parsedLimit}.`);
     }
+    const trimmedImageUrl = String(dishForm.image_url || "").trim();
+    if (trimmedImageUrl && !isValidHttpsImageUrl(trimmedImageUrl)) {
+      return setError("Dish photo URL must be a valid https:// URL (500 characters or fewer).");
+    }
     const body = {
       ...dishForm,
       name: dishForm.name.trim(),
+      name_hi: String(dishForm.name_hi || "").trim() || null,
       category: dishForm.category.trim(),
+      category_hi: String(dishForm.category_hi || "").trim() || null,
       description: dishForm.description.trim() || null,
+      description_hi: String(dishForm.description_hi || "").trim() || null,
+      image_url: trimmedImageUrl || null,
       price_full: Number(dishForm.price_full),
       price_half: dishForm.has_half_portion ? Number(dishForm.price_half) : null,
       daily_stock_limit: parsedLimit,
       daily_stock_remaining: parsedLimit === null ? null : (parsedRemaining ?? parsedLimit),
+      modifiers: (dishForm.modifiers || [])
+        .map((mod) => ({
+          ...(mod.id ? { id: mod.id } : {}),
+          label: String(mod.label || "").trim(),
+          extra_price: Math.max(0, Number(mod.extra_price || 0)),
+          is_active: mod.is_active !== false,
+        }))
+        .filter((mod) => mod.label.length > 0),
     };
     try {
       const response = await fetch(
@@ -780,7 +825,16 @@ function App() {
     setReceipt(true);
   };
 
-  const menuList = menu.filter((d) => (cat === "All" || d.cat === cat) && d.name.toLowerCase().includes(q.toLowerCase()));
+  const menuList = menu.filter((d) => {
+    const query = q.trim().toLowerCase();
+    return (cat === "All" || d.cat === cat) && (
+      !query ||
+      d.name.toLowerCase().includes(query) ||
+      (d.nameHi || "").toLowerCase().includes(query) ||
+      (d.cat || "").toLowerCase().includes(query) ||
+      (d.catHi || "").toLowerCase().includes(query)
+    );
+  });
   const categories = ["All", ...new Set(menu.map((item) => item.cat))];
   const kpis = [
     ["Today’s Revenue", R(revenue), "+14% vs yesterday", TrendingUp, "text-[#16A34A]"],
@@ -1028,7 +1082,9 @@ function App() {
                 {menuList.map((d) => (
                   <Card key={d.id} cls={`flex flex-wrap items-center gap-3 p-3 ${d.stock ? "" : "bg-stone-50"}`}>
                     <div className={`flex min-w-[200px] flex-1 items-center gap-3 ${d.stock ? "" : "opacity-50"}`}>
-                      <VegMark veg={d.veg} /><div><p className="font-extrabold">{d.name}</p><span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">{d.cat}</span></div>
+                      <DishThumbnail src={d.imageUrl} alt={d.name} className="h-11 w-11" iconSize={16} />
+                      <VegMark veg={d.veg} />
+                      <div className="min-w-0"><p className="truncate font-extrabold">{d.name}</p><div className="flex flex-wrap items-center gap-1.5"><span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">{d.cat}</span>{(d.nameHi || d.catHi || d.descriptionHi) && <span title={d.nameHi || "Hindi translation saved"} className="rounded-md border border-[#D4E4B8] bg-[#F2F7E8] px-1.5 py-0.5 text-[11px] font-extrabold text-[#4D7C0F]">हिं</span>}{(d.modifiers?.length || 0) > 0 && <span className="rounded-md border border-[#E8DCE5] bg-[#FDF2F8] px-2 py-0.5 text-[11px] font-bold text-[#6B214F]">{d.modifiers.length} option{d.modifiers.length !== 1 ? "s" : ""}</span>}</div></div>
                     </div>
                     <div className={`text-sm ${d.stock ? "" : "opacity-50"}`}><p>{d.half !== null && <span className="mr-3 text-stone-500">Half <b className="text-[#1C1917]">{R(d.half)}</b></span>}<span className="text-stone-500">{d.half !== null ? "Full" : "Price"} <b className="text-[#1C1917]">{R(d.full)}</b></span></p></div>
                     {d.dailyStockLimit !== null && (() => {
@@ -1170,6 +1226,48 @@ function App() {
             <label className="block text-sm font-bold">Description
               <textarea value={dishForm.description} onChange={(event) => setDishForm({ ...dishForm, description: event.target.value })} maxLength={2000} rows={3} className={inp + " mt-1"} />
             </label>
+            <div className="space-y-3 rounded-xl border border-[#D4E4B8] bg-[#F2F7E8]/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#4D7C0F]">
+                  Hindi / Regional Script (Optional · देवनागरी)
+                </p>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-extrabold text-[#4D7C0F]">हिं</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm font-bold text-[#1F131B]">Hindi / Regional Name (नाम)
+                  <input value={dishForm.name_hi} onChange={(event) => setDishForm({ ...dishForm, name_hi: event.target.value })} maxLength={160} placeholder="जैसे: पनीर बटर मसाला" className={inp + " mt-1"} />
+                </label>
+                <label className="text-sm font-bold text-[#1F131B]">Hindi Category (श्रेणी)
+                  <input value={dishForm.category_hi} onChange={(event) => setDishForm({ ...dishForm, category_hi: event.target.value })} maxLength={100} placeholder="जैसे: मुख्य व्यंजन" className={inp + " mt-1"} />
+                </label>
+              </div>
+              <label className="block text-sm font-bold text-[#1F131B]">Hindi Description (विवरण)
+                <textarea value={dishForm.description_hi} onChange={(event) => setDishForm({ ...dishForm, description_hi: event.target.value })} maxLength={2000} rows={2} placeholder="वैकल्पिक — खाली छोड़ने पर अंग्रेज़ी विवरण दिखेगा" className={inp + " mt-1"} />
+              </label>
+            </div>
+            <div className="flex items-start gap-3 rounded-xl border border-[#E8DCE5] bg-[#FAF6F9] p-3">
+              <DishThumbnail src={dishForm.image_url} alt={dishForm.name || "Preview"} className="h-20 w-20" iconSize={24} />
+              <div className="min-w-0 flex-1">
+                <label className="block text-sm font-bold text-[#1F131B]">Dish Photo URL (HTTPS / Cloudinary / S3)
+                  <input
+                    type="url"
+                    maxLength={500}
+                    value={dishForm.image_url}
+                    onChange={(event) => setDishForm({ ...dishForm, image_url: event.target.value })}
+                    placeholder="https://res.cloudinary.com/..."
+                    className={inp + " mt-1"}
+                  />
+                </label>
+                <p className="mt-1 text-[11px] leading-snug text-[#63545E]">
+                  Optional. Square WebP or Cloudinary URLs work best (auto-compressed to 400×400 for 4G).
+                </p>
+                {dishForm.image_url.trim() !== "" && !isValidHttpsImageUrl(dishForm.image_url) && (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">
+                    Enter a valid https:// URL (http://, data:, and javascript: are blocked).
+                  </p>
+                )}
+              </div>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-sm font-bold">Full price (₹)
                 <input type="number" min="0.01" step="0.01" value={dishForm.price_full} onChange={(event) => setDishForm({ ...dishForm, price_full: event.target.value })} className={inp + " mt-1"} />
@@ -1197,6 +1295,107 @@ function App() {
                 <label className="text-sm font-bold">Remaining Today
                   <input type="number" min="0" max={dishForm.daily_stock_limit} step="1" value={dishForm.daily_stock_remaining} onChange={(event) => setDishForm({ ...dishForm, daily_stock_remaining: event.target.value })} placeholder="e.g. 40" className={inp + " mt-1"} />
                 </label>
+              )}
+            </div>
+            <div className="space-y-2.5 rounded-xl border border-[#E8DCE5] bg-[#FAF6F9] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-extrabold text-[#1F131B]">Customizations / Modifiers</p>
+                <span className="text-[11px] font-semibold text-[#63545E]">Optional prep &amp; add-ons</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {MODIFIER_PRESETS.map((preset) => {
+                  const exists = (dishForm.modifiers || []).some(
+                    (m) => m.label.toLowerCase() === preset.toLowerCase(),
+                  );
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={exists}
+                      onClick={() =>
+                        setDishForm({
+                          ...dishForm,
+                          modifiers: [
+                            ...(dishForm.modifiers || []),
+                            { label: preset, extra_price: 0, is_active: true },
+                          ],
+                        })
+                      }
+                      className="min-h-[32px] rounded-full border border-[#E8DCE5] bg-white px-2.5 text-xs font-bold text-[#6B214F] transition hover:border-[#6B214F] disabled:opacity-40"
+                    >
+                      + {preset}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={newModLabel}
+                  onChange={(event) => setNewModLabel(event.target.value)}
+                  placeholder="Label (e.g. Extra Ghee)"
+                  className={inp + " min-w-[140px] flex-1"}
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newModPrice}
+                  onChange={(event) => setNewModPrice(event.target.value)}
+                  placeholder="Extra ₹ (0 = free)"
+                  className={inp + " w-32"}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const label = newModLabel.trim();
+                    if (!label) return;
+                    const price = Math.max(0, Number(newModPrice || 0));
+                    setDishForm({
+                      ...dishForm,
+                      modifiers: [
+                        ...(dishForm.modifiers || []),
+                        { label, extra_price: Number.isFinite(price) ? price : 0, is_active: true },
+                      ],
+                    });
+                    setNewModLabel("");
+                    setNewModPrice("");
+                  }}
+                  className="min-h-[40px] rounded-xl bg-[#6B214F] px-3.5 text-xs font-extrabold text-white hover:bg-[#50163B]"
+                >
+                  Add
+                </button>
+              </div>
+              {(dishForm.modifiers || []).length > 0 && (
+                <div className="space-y-1.5">
+                  {dishForm.modifiers.map((mod, idx) => (
+                    <div
+                      key={mod.id || `${mod.label}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#E8DCE5] bg-white px-3 py-2 text-xs"
+                    >
+                      <span className="font-bold text-[#1F131B]">{mod.label}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-[#4D7C0F] tabular-nums">
+                          {Number(mod.extra_price || 0) > 0 ? `+₹${Number(mod.extra_price).toFixed(0)}` : "Free"}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${mod.label}`}
+                          onClick={() =>
+                            setDishForm({
+                              ...dishForm,
+                              modifiers: dishForm.modifiers.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
             <div className="flex flex-wrap gap-4 rounded-xl bg-stone-50 p-3 text-sm font-semibold">
@@ -1246,7 +1445,14 @@ function App() {
                     {r.map((i, k) => (
                       <div key={i.id || k} className="flex items-center gap-2 py-1.5 text-sm">
                         <VegMark veg={i.veg} />
-                        <span className="min-w-0 flex-1 truncate">{i.q} × {i.n}{i.portion ? ` (${i.portion})` : ""}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{i.q} × {i.n}{i.portion ? ` (${i.portion})` : ""}</span>
+                          {i.modifiers?.length > 0 && (
+                            <span className="block text-[11px] font-semibold text-[#6B214F]">
+                              {i.modifiers.map((m) => (Number(m.extra_price) > 0 ? `${m.label} (+₹${Number(m.extra_price).toFixed(0)})` : m.label)).join(", ")}
+                            </span>
+                          )}
+                        </span>
                         <b className="font-mono tabular-nums">{R(i.q * i.p)}</b>
                         {i.id && (
                           <button

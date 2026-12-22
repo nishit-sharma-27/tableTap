@@ -128,6 +128,11 @@ export default function ThermalReceiptPrint({
               <p className="text-[0.88em]">
                 {item.quantity} × {formatInr(item.unitPrice)}
               </p>
+              {item.modifiers?.length > 0 && (
+                <p className="break-words text-[0.82em]">
+                  + {item.modifiers.map((m) => (m.extra_price > 0 ? `${m.label} (+₹${Number(m.extra_price).toFixed(0)})` : m.label)).join(", ")}
+                </p>
+              )}
             </div>
           ))
         ) : (

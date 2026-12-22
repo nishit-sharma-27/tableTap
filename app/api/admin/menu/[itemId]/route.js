@@ -3,14 +3,42 @@ import { prisma } from "../../../../../lib/prisma";
 import { toPlainNumbers } from "../../../../../lib/billing";
 import { requireRestaurantAccess } from "../../../../../lib/auth";
 import { todayIstDateValue } from "../../../../../lib/stock";
+import { isValidHttpsImageUrl } from "../../../../../lib/media";
+import { syncItemModifiersInTx } from "../../../../../lib/modifiers";
 import { errorResponse, internalError } from "../../../../../lib/api";
 
 export const runtime = "nodejs";
 
+const modifierSchema = z.object({
+  id: z.string().min(1).max(36).optional(),
+  label: z.string().trim().min(1, "Modifier label is required.").max(60),
+  extra_price: z.number().min(0, "Extra price cannot be negative.").max(100000).default(0),
+  is_active: z.boolean().default(true),
+});
+
+const imageUrlSchema = z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z
+    .string()
+    .max(500, "Image URL must be 500 characters or fewer.")
+    .refine(isValidHttpsImageUrl, "Image URL must be a valid https:// URL.")
+    .nullable()
+    .optional(),
+);
+
+const optionalText = (maxLen, label) => z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z.string().max(maxLen, `${label} must be ${maxLen} characters or fewer.`).nullable().optional(),
+);
+
 const schema = z.object({
   name: z.string().trim().min(1).max(150).optional(),
+  name_hi: optionalText(160, "Hindi name"),
   category: z.string().trim().min(1).max(80).optional(),
+  category_hi: optionalText(100, "Hindi category"),
   description: z.string().max(2000).nullable().optional(),
+  description_hi: optionalText(2000, "Hindi description"),
+  image_url: imageUrlSchema,
   is_veg: z.boolean().optional(),
   is_bestseller: z.boolean().optional(),
   has_half_portion: z.boolean().optional(),
@@ -19,6 +47,7 @@ const schema = z.object({
   is_available: z.boolean().optional(),
   daily_stock_limit: z.number().int().min(1).max(100000).nullable().optional(),
   daily_stock_remaining: z.number().int().min(0).max(100000).nullable().optional(),
+  modifiers: z.array(modifierSchema).max(30).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, "Provide at least one update.");
 
 export async function PATCH(request, { params }) {
@@ -28,7 +57,7 @@ export async function PATCH(request, { params }) {
     itemId = z.string().min(1).max(36).parse((await params).itemId);
     body = schema.parse(await request.json());
   } catch (error) {
-    return errorResponse("Invalid menu item update.", 400);
+    return errorResponse(error?.issues?.[0]?.message || "Invalid menu item update.", 400);
   }
 
   try {
@@ -42,7 +71,8 @@ export async function PATCH(request, { params }) {
       return errorResponse("A positive half-portion price is required when half portions are enabled.", 400);
     }
 
-    const data = { ...body };
+    const { modifiers: modifiersInput, ...itemFields } = body;
+    const data = { ...itemFields };
     if (body.has_half_portion === false && body.price_half === undefined) data.price_half = null;
     if ("description" in data && typeof data.description === "string") data.description = data.description.trim() || null;
 
@@ -63,9 +93,17 @@ export async function PATCH(request, { params }) {
         if (clamped === 0) data.is_available = false;
       }
     }
-    const updated = await prisma.menu_items.update({
-      where: { id: itemId },
-      data,
+    const updated = await prisma.$transaction(async (tx) => {
+      const saved = Object.keys(data).length > 0
+        ? await tx.menu_items.update({ where: { id: itemId }, data })
+        : existing;
+      const modifiers = Array.isArray(modifiersInput)
+        ? await syncItemModifiersInTx(tx, itemId, modifiersInput)
+        : await tx.item_modifiers.findMany({
+          where: { menu_item_id: itemId },
+          orderBy: [{ sort_order: "asc" }, { label: "asc" }],
+        });
+      return { ...saved, item_modifiers: modifiers };
     });
     return Response.json({ menuItem: toPlainNumbers(updated) });
   } catch (error) {

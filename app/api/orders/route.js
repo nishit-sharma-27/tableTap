@@ -4,6 +4,7 @@ import { prisma } from "../../../lib/prisma";
 import { decimalToNumber, toPlainNumbers } from "../../../lib/billing";
 import { requireRestaurantAccess } from "../../../lib/auth";
 import { decrementStockInTx } from "../../../lib/stock";
+import { resolveItemModifiersInTx } from "../../../lib/modifiers";
 import { errorResponse, internalError } from "../../../lib/api";
 
 export const runtime = "nodejs";
@@ -17,6 +18,7 @@ const bodySchema = z.object({
         menuItemId: z.string().min(1).max(36),
         portion: z.enum(["half", "full"]).default("full"),
         quantity: z.number().int().min(1).max(99),
+        modifierIds: z.array(z.string().min(1).max(36)).max(20).optional(),
       }),
       z.object({
         walkInName: z.string().trim().min(1).max(150),
@@ -98,6 +100,14 @@ export async function POST(request) {
         if (requested.portion === "half" && (!menuItem.has_half_portion || !menuItem.price_half)) {
           throw Object.assign(new Error(`${menuItem.name} is not available in a half portion.`), { status: 400 });
         }
+        const { snapshot: modifiersSnapshot, modifierTotal } = await resolveItemModifiersInTx(
+          tx,
+          menuItem.id,
+          requested.modifierIds,
+        );
+        const basePrice = requested.portion === "half"
+          ? decimalToNumber(menuItem.price_half)
+          : decimalToNumber(menuItem.price_full);
         snapshots.push({
           id: randomUUID(),
           restaurant_id: session.restaurant_id,
@@ -105,10 +115,9 @@ export async function POST(request) {
           item_name: menuItem.name,
           is_veg: menuItem.is_veg,
           portion: requested.portion,
-          unit_price: requested.portion === "half"
-            ? decimalToNumber(menuItem.price_half)
-            : decimalToNumber(menuItem.price_full),
+          unit_price: Number((basePrice + modifierTotal).toFixed(2)),
           quantity: requested.quantity,
+          selected_modifiers: modifiersSnapshot.length ? modifiersSnapshot : null,
           is_plated: false,
         });
       }

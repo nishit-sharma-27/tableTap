@@ -4,6 +4,7 @@ import { prisma } from "../../../../../../lib/prisma";
 import { calculateBill, decimalToNumber, toPlainNumbers } from "../../../../../../lib/billing";
 import { requireRestaurantAccess } from "../../../../../../lib/auth";
 import { decrementStockInTx } from "../../../../../../lib/stock";
+import { resolveItemModifiersInTx } from "../../../../../../lib/modifiers";
 import { errorResponse, internalError } from "../../../../../../lib/api";
 import { SYSTEM_COUNTER_TABLE_NUMBER } from "../../../../../../lib/order-labels";
 
@@ -28,6 +29,7 @@ const bodySchema = z.object({
         menuItemId: z.string().min(1).max(36),
         portion: z.enum(["half", "full"]).default("full"),
         quantity: z.number().int().min(1).max(99),
+        modifierIds: z.array(z.string().min(1).max(36)).max(20).optional(),
       }),
     )
     .min(1, "Select at least one dish.")
@@ -157,6 +159,14 @@ export async function POST(request, { params }) {
             { status: 400 },
           );
         }
+        const { snapshot: modifiersSnapshot, modifierTotal } = await resolveItemModifiersInTx(
+          tx,
+          menuItem.id,
+          requested.modifierIds,
+        );
+        const basePrice = requested.portion === "half"
+          ? decimalToNumber(menuItem.price_half)
+          : decimalToNumber(menuItem.price_full);
         snapshots.push({
           id: randomUUID(),
           restaurant_id: restaurant.id,
@@ -164,10 +174,9 @@ export async function POST(request, { params }) {
           item_name: menuItem.name,
           is_veg: menuItem.is_veg,
           portion: requested.portion,
-          unit_price: requested.portion === "half"
-            ? decimalToNumber(menuItem.price_half)
-            : decimalToNumber(menuItem.price_full),
+          unit_price: Number((basePrice + modifierTotal).toFixed(2)),
           quantity: requested.quantity,
+          selected_modifiers: modifiersSnapshot.length ? modifiersSnapshot : null,
           is_plated: false,
         });
       }

@@ -24,7 +24,7 @@ module.exports = {
         kitchen: "#0C0A09",
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "ui-sans-serif", "system-ui"],
+        sans: ["var(--font-sans)", "var(--font-devanagari)", "ui-sans-serif", "system-ui"],
         mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       boxShadow: {

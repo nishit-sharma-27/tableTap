@@ -70,6 +70,11 @@ export async function GET(request, { params }) {
       prisma.menu_items.findMany({
         where: { restaurant_id: restaurant.id },
         orderBy: [{ category: "asc" }, { sort_order: "asc" }],
+        include: {
+          item_modifiers: {
+            orderBy: [{ sort_order: "asc" }, { label: "asc" }],
+          },
+        },
       }),
       prisma.invoices.findMany({
         where: { restaurant_id: restaurant.id, payment_status: "paid" },

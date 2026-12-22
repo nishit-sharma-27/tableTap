@@ -18,6 +18,17 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import ModifierPickerSheet from "./ModifierPickerSheet";
+import LanguageToggle from "./LanguageToggle";
+import { modifierCartKey } from "../lib/modifier-keys";
+import {
+  getStoredLang,
+  setStoredLang,
+  getDishName,
+  getDishCategory,
+  matchesDishQuery,
+  t,
+} from "../lib/i18n";
 
 const R = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const R2 = (n) =>
@@ -56,6 +67,7 @@ export default function WaiterApp() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const [lang, setLang] = useState("en");
 
   // Step A destination: null | { orderType: "dine_in", table } | { orderType: "takeaway"|"car_dine_in", session? }
   const [destination, setDestination] = useState(null);
@@ -68,11 +80,16 @@ export default function WaiterApp() {
   const [vegOnly, setVegOnly] = useState(false);
   const [portionById, setPortionById] = useState({});
   const [cart, setCart] = useState({});
+  const [customizingDish, setCustomizingDish] = useState(null);
   const [itemNotes, setItemNotes] = useState({});
   const [openNoteKey, setOpenNoteKey] = useState(null);
   const [overallNote, setOverallNote] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setLang(getStoredLang());
+  }, []);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -153,29 +170,36 @@ export default function WaiterApp() {
     return () => window.clearInterval(interval);
   }, [slug, loadBootstrap]);
 
+  const handleLangChange = (nextLang) => {
+    setLang(setStoredLang(nextLang));
+  };
+
   const categories = useMemo(
     () => ["All", ...new Set(menu.map((item) => item.category))],
     [menu],
   );
 
+  const catLabel = (cat) => {
+    if (cat === "All") return t(lang, "all");
+    const sample = menu.find((item) => item.category === cat);
+    return sample ? getDishCategory(sample, lang) : cat;
+  };
+
   const filteredMenu = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return menu.filter(
       (item) =>
         (category === "All" || item.category === category) &&
         (!vegOnly || item.is_veg) &&
-        (!q ||
-          item.name.toLowerCase().includes(q) ||
-          (item.description || "").toLowerCase().includes(q)),
+        matchesDishQuery(item, search),
     );
   }, [menu, category, vegOnly, search]);
 
-  const keyFor = (id, portion) => `${id}|${portion}`;
+  const keyFor = (id, portion, modIds = []) => modifierCartKey(id, portion, modIds);
 
   const totalInCartForItem = (itemId) =>
-    Object.entries(cart).reduce((sum, [k, q]) => (k.startsWith(`${itemId}|`) ? sum + q : sum), 0);
+    Object.values(cart).reduce((sum, entry) => (entry?.dishId === itemId ? sum + Number(entry.qty || 0) : sum), 0);
 
-  const adjust = (item, portion, delta) => {
+  const adjust = (item, portion, delta, modifiers = []) => {
     if (
       delta > 0 &&
       item.daily_stock_limit !== null &&
@@ -188,31 +212,52 @@ export default function WaiterApp() {
         return;
       }
     }
-    const key = keyFor(item.id, portion);
+    const modIds = modifiers.map((mod) => mod.id);
+    const key = keyFor(item.id, portion, modIds);
     setCart((prev) => {
       const next = { ...prev };
-      const qty = (next[key] || 0) + delta;
+      const existing = next[key];
+      const qty = (existing?.qty || 0) + delta;
       if (qty <= 0) delete next[key];
-      else next[key] = Math.min(99, qty);
+      else {
+        const basePrice = portion === "half" ? Number(item.price_half) : Number(item.price_full);
+        const extraTotal = modifiers.reduce((s, m) => s + Number(m.extra_price || 0), 0);
+        next[key] = {
+          dishId: item.id,
+          portion,
+          modifiers,
+          unitPrice: existing?.unitPrice ?? Number((basePrice + extraTotal).toFixed(2)),
+          qty: Math.min(99, qty),
+        };
+      }
       return next;
     });
   };
 
+  const adjustByKey = (key, delta) => {
+    const existing = cart[key];
+    if (!existing) return;
+    const item = menu.find((entry) => entry.id === existing.dishId);
+    if (!item) return;
+    adjust(item, existing.portion, delta, existing.modifiers || []);
+  };
+
   const cartLines = useMemo(() => {
     const byId = new Map(menu.map((item) => [item.id, item]));
-    return Object.entries(cart).flatMap(([key, quantity]) => {
-      const [id, portion] = key.split("|");
-      const item = byId.get(id);
+    return Object.entries(cart).flatMap(([key, entry]) => {
+      if (!entry?.qty) return [];
+      const item = byId.get(entry.dishId);
       if (!item) return [];
-      const unitPrice = portion === "half" ? Number(item.price_half) : Number(item.price_full);
       return [{
         key,
-        id,
+        id: entry.dishId,
         name: item.name,
         isVeg: item.is_veg,
-        portion,
-        quantity,
-        unitPrice,
+        portion: entry.portion,
+        modifiers: entry.modifiers || [],
+        modifierIds: (entry.modifiers || []).map((m) => m.id),
+        quantity: entry.qty,
+        unitPrice: Number(entry.unitPrice),
         note: (itemNotes[key] || "").trim(),
       }];
     });
@@ -274,6 +319,7 @@ export default function WaiterApp() {
             portion: line.portion,
             quantity: line.quantity,
             note: line.note || undefined,
+            modifierIds: line.modifierIds?.length ? line.modifierIds : undefined,
           })),
         }),
       });
@@ -361,6 +407,8 @@ export default function WaiterApp() {
             </p>
           </div>
 
+          <LanguageToggle lang={lang} onChange={handleLangChange} layoutId="waiter-lang-pill" />
+
           <button
             type="button"
             onClick={() => loadBootstrap(slug, true)}
@@ -416,7 +464,7 @@ export default function WaiterApp() {
                   className="flex min-h-[60px] items-center justify-center gap-2 rounded-2xl bg-[#4D7C0F] px-3 py-3 text-sm font-extrabold text-white shadow-sm active:scale-[0.98]"
                 >
                   <ShoppingBag size={18} />
-                  + New Parcel
+                  + {t(lang, "newParcel")}
                 </button>
                 <button
                   type="button"
@@ -428,7 +476,7 @@ export default function WaiterApp() {
                   className="flex min-h-[60px] items-center justify-center gap-2 rounded-2xl bg-[#6B214F] px-3 py-3 text-sm font-extrabold text-white shadow-sm active:scale-[0.98]"
                 >
                   <Car size={18} />
-                  + New Car Dine-In
+                  + {t(lang, "newCarOrder")}
                 </button>
               </div>
             </section>
@@ -480,12 +528,12 @@ export default function WaiterApp() {
             <section>
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <p className="text-xs font-extrabold uppercase tracking-wide text-[#63545E]">
-                  Dine-In Tables ({tables.length})
+                  {t(lang, "tables")} ({tables.length})
                 </p>
                 <div className="flex items-center gap-2 text-[10px] font-bold text-[#63545E]">
-                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#16A34A]" />Free</span>
-                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#D97706]" />Occ.</span>
-                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-600" />Bill</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#16A34A]" />{t(lang, "free")}</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#D97706]" />{t(lang, "occupied")}</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-600" />{t(lang, "billReqShort")}</span>
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
@@ -502,7 +550,7 @@ export default function WaiterApp() {
                     : isOcc
                       ? "bg-amber-200 text-amber-900"
                       : "bg-emerald-100 text-emerald-800";
-                  const label = isBill ? "Bill Req." : isOcc ? "Occupied" : "Free";
+                  const label = isBill ? t(lang, "billReqShort") : isOcc ? t(lang, "occupied") : t(lang, "free");
                   return (
                     <motion.button
                       key={table.id}
@@ -564,7 +612,7 @@ export default function WaiterApp() {
                     type="text"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search dishes…"
+                    placeholder={`${t(lang, "searchDishes")}…`}
                     className="min-h-[44px] w-full rounded-xl border border-[#E8DCE5] bg-white pl-9 pr-3 text-sm outline-none focus:border-[#6B214F]"
                   />
                 </div>
@@ -579,7 +627,7 @@ export default function WaiterApp() {
                   }`}
                 >
                   <VegMark veg />
-                  Veg
+                  {t(lang, "veg")}
                 </button>
               </div>
               <div className="flex gap-2 overflow-x-auto pb-0.5 hide-scrollbar">
@@ -594,7 +642,7 @@ export default function WaiterApp() {
                         : "border-[#E8DCE5] bg-white text-[#63545E]"
                     }`}
                   >
-                    {cat}
+                    {catLabel(cat)}
                   </button>
                 ))}
               </div>
@@ -612,8 +660,9 @@ export default function WaiterApp() {
                     : "full";
                   const price =
                     selectedPortion === "half" ? Number(item.price_half) : Number(item.price_full);
+                  const hasModifiers = (item.item_modifiers?.length || 0) > 0;
                   const key = keyFor(item.id, selectedPortion);
-                  const qty = cart[key] || 0;
+                  const qty = hasModifiers ? totalInCartForItem(item.id) : (cart[key]?.qty || 0);
                   const noteOpen = openNoteKey === key;
 
                   return (
@@ -625,12 +674,17 @@ export default function WaiterApp() {
                         <div className="pt-0.5"><VegMark veg={item.is_veg} /></div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="font-extrabold text-[#1F131B]">{item.name}</p>
+                            <p className="font-extrabold text-[#1F131B]">{getDishName(item, lang)}</p>
+                            {hasModifiers && (
+                              <span className="rounded-full border border-[#E8DCE5] bg-[#FDF2F8] px-2 py-0.5 text-[10px] font-extrabold text-[#6B214F]">
+                                {t(lang, "customize")}
+                              </span>
+                            )}
                             {item.daily_stock_limit !== null &&
                               item.daily_stock_remaining >= 1 &&
                               item.daily_stock_remaining <= 5 && (
                                 <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
-                                  Only {item.daily_stock_remaining} left
+                                  {t(lang, "onlyLeft", item.daily_stock_remaining)}
                                 </span>
                               )}
                           </div>
@@ -638,6 +692,33 @@ export default function WaiterApp() {
                             {R(price)}
                           </p>
                         </div>
+                        {hasModifiers ? (
+                          <button
+                            type="button"
+                            disabled={
+                              item.daily_stock_limit !== null &&
+                              item.daily_stock_remaining !== null &&
+                              qty >= item.daily_stock_remaining
+                            }
+                            onClick={() =>
+                              setCustomizingDish({
+                                dish: {
+                                  id: item.id,
+                                  name: item.name,
+                                  name_hi: item.name_hi || "",
+                                  hasHalf: item.has_half_portion,
+                                  half: item.price_half,
+                                  full: item.price_full,
+                                  modifiers: item.item_modifiers || [],
+                                },
+                                initialPortion: selectedPortion,
+                              })
+                            }
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-[#6B214F] px-4 text-sm font-extrabold text-white active:scale-[0.97] disabled:opacity-40"
+                          >
+                            <Plus size={16} /> {qty > 0 ? `ADD (${qty})` : "ADD"}
+                          </button>
+                        ) : (
                         <AnimatePresence mode="wait" initial={false}>
                           {qty === 0 ? (
                             <motion.button
@@ -686,6 +767,7 @@ export default function WaiterApp() {
                             </motion.div>
                           )}
                         </AnimatePresence>
+                        )}
                       </div>
 
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -698,13 +780,13 @@ export default function WaiterApp() {
                                 onClick={() =>
                                   setPortionById((prev) => ({ ...prev, [item.id]: p }))
                                 }
-                                className={`min-h-[36px] rounded-lg px-3 capitalize ${
+                                className={`min-h-[36px] rounded-lg px-3 ${
                                   selectedPortion === p
                                     ? "bg-white text-[#6B214F] shadow-sm"
                                     : "text-[#63545E]"
                                 }`}
                               >
-                                {p}
+                                {p === "half" ? t(lang, "half") : t(lang, "full")}
                               </button>
                             ))}
                           </div>
@@ -752,7 +834,7 @@ export default function WaiterApp() {
           >
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => { setDrawerOpen(true); void loadBootstrap(slug, true); }}
               className="flex min-h-[56px] w-full items-center justify-between rounded-2xl bg-[#1F131B] px-4 py-3 text-white shadow-2xl"
             >
               <span className="flex items-center gap-2 font-bold">
@@ -761,7 +843,7 @@ export default function WaiterApp() {
                 <span className="font-mono tabular-nums">{R(cartSubtotal)}</span>
               </span>
               <span className="rounded-xl bg-[#6B214F] px-3.5 py-2 text-xs font-extrabold">
-                Review &amp; Send
+                {t(lang, "reviewOrder")}
               </span>
             </button>
           </motion.div>
@@ -810,15 +892,34 @@ export default function WaiterApp() {
                           {line.portion}
                         </span>
                       </p>
+                      {line.modifiers?.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {line.modifiers.map((m) => (
+                            <span
+                              key={m.id || m.label}
+                              className="rounded-md border border-[#E8DCE5] bg-[#FDF2F8] px-1.5 py-0.5 text-[10px] font-bold text-[#6B214F]"
+                            >
+                              {m.label}{Number(m.extra_price) > 0 ? ` +₹${Number(m.extra_price).toFixed(0)}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {line.note && (
                         <p className="mt-0.5 text-xs font-semibold text-[#6B214F]">
                           Note: {line.note}
                         </p>
                       )}
                     </div>
-                    <span className="shrink-0 font-mono font-bold text-[#1F131B] tabular-nums">
-                      {R2(line.unitPrice * line.quantity)}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="inline-flex items-center rounded-lg border border-[#E8DCE5] bg-[#FAF6F9] text-[#6B214F]">
+                        <button type="button" aria-label="Remove one" onClick={() => adjustByKey(line.key, -1)} className="p-1.5"><Minus size={13} /></button>
+                        <span className="w-4 text-center font-mono text-xs font-black">{line.quantity}</span>
+                        <button type="button" aria-label="Add one" onClick={() => adjustByKey(line.key, 1)} className="p-1.5"><Plus size={13} /></button>
+                      </div>
+                      <span className="w-16 text-right font-mono font-bold text-[#1F131B] tabular-nums">
+                        {R2(line.unitPrice * line.quantity)}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -852,7 +953,7 @@ export default function WaiterApp() {
                   className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6B214F] px-4 text-base font-extrabold text-white shadow-md transition hover:bg-[#50163B] disabled:opacity-50"
                 >
                   <ChefHat size={19} />
-                  {busy ? "Sending to Kitchen…" : "Send to Kitchen"}
+                  {busy ? t(lang, "sending") : t(lang, "punchOrder")}
                 </button>
                 {currentSessionId && (
                   <button
@@ -862,7 +963,7 @@ export default function WaiterApp() {
                     className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-4 text-sm font-extrabold text-rose-700"
                   >
                     <Receipt size={17} />
-                    Request Bill
+                    {t(lang, "requestBill")}
                   </button>
                 )}
               </div>
@@ -870,6 +971,22 @@ export default function WaiterApp() {
           </div>
         )}
       </AnimatePresence>
+
+      {customizingDish && (
+        <ModifierPickerSheet
+          dish={customizingDish.dish}
+          initialPortion={customizingDish.initialPortion}
+          lang={lang}
+          onClose={() => setCustomizingDish(null)}
+          onConfirm={({ dish, portion, modifiers }) => {
+            const fullItem = menu.find((entry) => entry.id === dish.id);
+            if (fullItem) {
+              adjust(fullItem, portion, 1, modifiers);
+            }
+            setCustomizingDish(null);
+          }}
+        />
+      )}
 
       <AnimatePresence>
         {toast && (

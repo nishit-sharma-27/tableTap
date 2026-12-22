@@ -91,8 +91,12 @@ export async function GET(request, { params }) {
         select: {
           id: true,
           name: true,
+          name_hi: true,
           description: true,
+          description_hi: true,
+          image_url: true,
           category: true,
+          category_hi: true,
           is_veg: true,
           is_bestseller: true,
           has_half_portion: true,
@@ -101,6 +105,16 @@ export async function GET(request, { params }) {
           is_available: true,
           daily_stock_limit: true,
           daily_stock_remaining: true,
+          item_modifiers: {
+            where: { is_active: true },
+            orderBy: [{ sort_order: "asc" }, { label: "asc" }],
+            select: {
+              id: true,
+              label: true,
+              extra_price: true,
+              sort_order: true,
+            },
+          },
         },
       }),
     ]);

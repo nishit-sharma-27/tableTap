@@ -31,7 +31,12 @@ export async function GET(request, { params }) {
             guest_name: true,
           },
         },
-        order_items: { orderBy: { created_at: "asc" } },
+        order_items: {
+          orderBy: { created_at: "asc" },
+          include: {
+            menu_items: { select: { name_hi: true } },
+          },
+        },
       },
     });
 
@@ -41,7 +46,15 @@ export async function GET(request, { params }) {
       for (const item of round.order_items) {
         if (item.is_plated) continue;
         const key = item.menu_item_id || item.item_name;
-        const entry = pending.get(key) || { name: item.item_name, isVeg: item.is_veg, quantity: 0 };
+        const entry = pending.get(key) || {
+          name: item.item_name,
+          name_hi: item.menu_items?.name_hi || null,
+          isVeg: item.is_veg,
+          quantity: 0,
+        };
+        if (!entry.name_hi && item.menu_items?.name_hi) {
+          entry.name_hi = item.menu_items.name_hi;
+        }
         entry.quantity += item.quantity;
         pending.set(key, entry);
       }
