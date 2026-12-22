@@ -33,6 +33,12 @@ export async function middleware(request) {
 
   if (!isAllowed(pathname, session.role)) {
     if (isApi) return Response.json({ error: "You do not have permission to access this resource." }, { status: 403 });
+    if (
+      ["kitchen", "waiter"].includes(session.role) &&
+      (pathname === "/admin" || pathname.startsWith("/admin/"))
+    ) {
+      return NextResponse.redirect(new URL("/kds", request.url));
+    }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("error", "forbidden");
     return NextResponse.redirect(loginUrl);

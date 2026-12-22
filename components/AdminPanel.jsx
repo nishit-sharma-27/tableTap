@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut, Menu } from "lucide-react";
+import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut, Menu, ExternalLink } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import useLiveSync from "../hooks/useLiveSync";
 import { downloadGstInvoicePdf } from "../lib/invoicePdf";
 import Gstr1ExportCard from "./admin/Gstr1ExportCard";
 import ReportsPanel from "./admin/ReportsPanel";
+import ReceiptActionsBar from "./receipts/ReceiptActionsBar";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -543,6 +544,26 @@ function App() {
     });
   };
 
+  const openInvoiceReceipt = (entry) => {
+    const invoice = entry.invoice;
+    const session = invoice.table_sessions;
+    setReceiptData({
+      restaurant,
+      table: { table_number: entry.table },
+      session,
+      rounds: session?.order_rounds || [],
+      invoice,
+      bill: {
+        subtotal: invoice.subtotal,
+        discount: invoice.discount_amount,
+        cgst: invoice.cgst_amount,
+        sgst: invoice.sgst_amount,
+        grandTotal: invoice.grand_total,
+      },
+    });
+    setReceipt(true);
+  };
+
   const menuList = menu.filter((d) => (cat === "All" || d.cat === cat) && d.name.toLowerCase().includes(q.toLowerCase()));
   const categories = ["All", ...new Set(menu.map((item) => item.cat))];
   const kpis = [
@@ -560,6 +581,16 @@ function App() {
           {view === k && <motion.span layoutId="admin-nav" className="absolute inset-0 rounded-xl bg-[#6B214F]" />}
           <Ic size={20} className="relative" /><span className="relative">{l}</span>
         </button>)}</nav>
+        <a
+          href="/kds"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 flex min-h-[44px] items-center gap-2.5 rounded-xl border border-white/15 bg-white/[.06] px-3 py-2.5 text-sm font-bold text-stone-200 transition hover:bg-[#6B214F]/60 hover:text-white"
+        >
+          <ChefHat size={18} className="shrink-0" />
+          <span className="flex-1">Open Kitchen Display</span>
+          <ExternalLink size={14} className="shrink-0 opacity-75" />
+        </a>
         <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.04] p-3"><p className="truncate text-xs font-bold text-stone-200">{restaurantName}</p><p className="mt-1 flex items-center gap-1.5 text-[10px] text-stone-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Live database sync</p></div>
         <button onClick={logout} className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2.5 text-sm font-bold text-stone-300 hover:bg-white/[.06] hover:text-white"><LogOut size={17} />Logout</button>
       </aside>
@@ -578,6 +609,17 @@ function App() {
               <nav className="space-y-1">{NAV.map(([k, l, Ic]) => <button key={k} onClick={() => { setView(k); setMobileNav(false); }} className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left font-bold ${view === k ? "text-white" : "text-stone-300"}`}>
                 {view === k && <motion.span layoutId="admin-mobile-nav" className="absolute inset-0 rounded-xl bg-[#6B214F]" />}<Ic size={20} className="relative" /><span className="relative">{l}</span>
               </button>)}</nav>
+              <a
+                href="/kds"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileNav(false)}
+                className="mt-4 flex min-h-[44px] items-center gap-2.5 rounded-xl border border-white/15 bg-white/[.06] px-3 py-2.5 text-sm font-bold text-stone-200 transition hover:bg-[#6B214F]/60 hover:text-white"
+              >
+                <ChefHat size={18} className="shrink-0" />
+                <span className="flex-1">Open Kitchen Display</span>
+                <ExternalLink size={14} className="shrink-0 opacity-75" />
+              </a>
             </motion.aside>
           </>
         )}
@@ -710,9 +752,9 @@ function App() {
                 </Card>
                 <div className="flex flex-wrap gap-2">{["All", "UPI", "Cash", "Card"].map((m) => <button key={m} onClick={() => setPf(m)} className={`rounded-full border px-4 py-1.5 text-sm font-bold ${pf === m ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}>{m}</button>)}</div>
                 <Card cls="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-left text-sm">
+                  <table className="w-full min-w-[860px] text-left text-sm">
                     <thead className="border-b border-[#E7E5E4] text-xs uppercase text-stone-500"><tr><th className="p-3">Invoice</th><th>Table</th><th>Paid at</th><th>Mode</th><th className="text-right">GST</th><th className="p-3 text-right">Total</th><th className="p-3">Receipt</th></tr></thead>
-                    <tbody>{list.map((i) => <tr key={i.no} className="border-b border-stone-100 last:border-0"><td className="p-3 font-mono font-bold">{i.no}</td><td>#{pad(i.table)}</td><td>{new Date(i.time).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</td><td><span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: MODE_COL[i.mode] }}>{i.mode}</span></td><td className="text-right">{R2(Number(i.invoice.cgst_amount) + Number(i.invoice.sgst_amount))}</td><td className="p-3 text-right font-extrabold">{R(i.total)}</td><td className="p-3"><button onClick={() => downloadInvoice(i)} className="whitespace-nowrap rounded-lg border border-stone-300 px-2 py-1 font-bold hover:bg-stone-50">Download PDF</button></td></tr>)}</tbody>
+                    <tbody>{list.map((i) => <tr key={i.no} className="border-b border-stone-100 last:border-0"><td className="p-3 font-mono font-bold">{i.no}</td><td>#{pad(i.table)}</td><td>{new Date(i.time).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</td><td><span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: MODE_COL[i.mode] }}>{i.mode}</span></td><td className="text-right">{R2(Number(i.invoice.cgst_amount) + Number(i.invoice.sgst_amount))}</td><td className="p-3 text-right font-extrabold">{R(i.total)}</td><td className="p-3"><div className="flex items-center gap-1.5"><button onClick={() => openInvoiceReceipt(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-[#E8DCE5] bg-[#FDF2F8] px-2.5 py-1.5 text-xs font-bold text-[#6B214F] hover:bg-[#F9E3EE]">Print / Share</button><button onClick={() => downloadInvoice(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-bold hover:bg-stone-50">Download PDF</button></div></td></tr>)}</tbody>
                   </table>
                   {list.length === 0 && <p className="p-6 text-center text-stone-500">No invoices for this filter.</p>}
                 </Card>
@@ -883,8 +925,18 @@ function App() {
             <p className="mt-1 flex justify-between text-sm font-black"><span>GRAND TOTAL</span><span>{R(bill.grandTotal)}</span></p>
             <p className="mt-3 text-center">{receiptData.invoice ? "Thank you! Visit again." : "This is an unpaid bill preview, not a tax invoice."}</p>
           </div>
-          <button onClick={() => downloadPdf(receiptData)} className="mt-3 w-full rounded-xl bg-[#16A34A] py-3 font-bold text-white">Download GST Receipt (PDF)</button>
-          <button onClick={() => setReceipt(false)} className="mt-3 w-full rounded-xl bg-[#1C1917] py-3 font-bold text-white">Close</button>
+          <div className="mt-3">
+            <ReceiptActionsBar
+              invoice={receiptData.invoice}
+              restaurant={receiptData.restaurant || restaurant}
+              table={receiptData.table}
+              session={receiptData.session}
+              rounds={receiptData.rounds}
+              bill={receiptData.bill}
+              onDownloadPdf={() => downloadPdf(receiptData)}
+            />
+          </div>
+          <button onClick={() => setReceipt(false)} className="mt-3 min-h-[44px] w-full rounded-xl bg-[#1F131B] py-3 font-bold text-white hover:bg-[#6B214F]">Close</button>
         </Modal>);
       })()}
 

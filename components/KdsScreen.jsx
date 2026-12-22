@@ -12,6 +12,7 @@ const VegMark = ({ veg }) => (
   </span>
 );
 const TABS = [["all", "All Active"], ["new", "New"], ["preparing", "Preparing"], ["ready", "Ready"]];
+const SOUND_STORAGE_KEY = "tabletap-kds-sound";
 
 function App() {
   const [tickets, setTickets] = useState([]);
@@ -21,13 +22,86 @@ function App() {
   const [now, setNow] = useState(Date.now());
   const [dk, setDk] = useState(true);
   const [sound, setSound] = useState(true);
+  const [audioState, setAudioState] = useState("suspended");
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState("all");
   const [open, setOpen] = useState(true);
   const [served, setServed] = useState(0);
   const [toast, setToast] = useState(null);
   const [error, setError] = useState("");
-  const ctxRef = useRef(null), tt = useRef(null);
+  const ctxRef = useRef(null);
+  const tt = useRef(null);
+  const soundRef = useRef(true);
+  const soundHydratedRef = useRef(false);
+  const hasLoadedRoundsRef = useRef(false);
+  const seenNewRoundIdsRef = useRef(new Set());
+
+  const ensureAudioContext = useCallback(async ({ resume = false } = {}) => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        setAudioState("unsupported");
+        return null;
+      }
+      if (!ctxRef.current || ctxRef.current.state === "closed") {
+        const ctx = new AudioCtx();
+        ctx.onstatechange = () => {
+          setAudioState(ctx.state);
+        };
+        ctxRef.current = ctx;
+      }
+      const ctx = ctxRef.current;
+      if (resume && ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      setAudioState(ctx.state);
+      return ctx;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const playChime = useCallback(async ({ volume = 0.28, resume = false } = {}) => {
+    const ctx = await ensureAudioContext({ resume });
+    if (!ctx || ctx.state !== "running") return;
+    try {
+      const tones = [
+        [659.25, 0, 0.55],
+        [880.0, 0.16, 0.65],
+      ];
+      const baseTime = ctx.currentTime;
+      for (const [freq, delay, duration] of tones) {
+        const osc = ctx.createOscillator();
+        const harmonic = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = baseTime + delay;
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, start);
+        harmonic.type = "triangle";
+        harmonic.frequency.setValueAtTime(freq * 2, start);
+
+        const harmonicGain = ctx.createGain();
+        harmonicGain.gain.setValueAtTime(0.18, start);
+
+        osc.connect(gain);
+        harmonic.connect(harmonicGain);
+        harmonicGain.connect(gain);
+        gain.connect(ctx.destination);
+
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(volume, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+        osc.start(start);
+        harmonic.start(start);
+        osc.stop(start + duration + 0.05);
+        harmonic.stop(start + duration + 0.05);
+      }
+    } catch {
+      // Ignore Web Audio scheduling errors safely.
+    }
+  }, [ensureAudioContext]);
 
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
   useEffect(() => {
@@ -37,6 +111,49 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem("tabletap-kds-theme", dk ? "dark" : "light");
   }, [dk]);
+  useEffect(() => {
+    try {
+      const savedSound = window.localStorage.getItem(SOUND_STORAGE_KEY);
+      if (savedSound === "on" || savedSound === "off") {
+        const enabled = savedSound === "on";
+        soundRef.current = enabled;
+        setSound(enabled);
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+    soundHydratedRef.current = true;
+  }, []);
+  useEffect(() => {
+    soundRef.current = sound;
+    if (!soundHydratedRef.current) return;
+    try {
+      window.localStorage.setItem(SOUND_STORAGE_KEY, sound ? "on" : "off");
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [sound]);
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      void ensureAudioContext({ resume: true });
+    };
+    window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
+    window.addEventListener("keydown", unlockOnGesture, { passive: true });
+    window.addEventListener("click", unlockOnGesture, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockOnGesture);
+      window.removeEventListener("keydown", unlockOnGesture);
+      window.removeEventListener("click", unlockOnGesture);
+    };
+  }, [ensureAudioContext]);
+  useEffect(() => {
+    return () => {
+      const ctx = ctxRef.current;
+      if (ctx && ctx.state !== "closed") {
+        ctx.close().catch(() => {});
+      }
+    };
+  }, []);
   useEffect(() => {
     document.body.style.background = dk ? "#120B10" : "#F2ECF0";
     return () => { document.body.style.background = ""; };
@@ -61,8 +178,29 @@ function App() {
   }, []);
 
   const receiveData = useCallback((data) => {
+    const incomingRounds = data.rounds || [];
+    const currentNewIds = incomingRounds
+      .filter((round) => round.status === "new")
+      .map((round) => round.id);
+
+    if (!hasLoadedRoundsRef.current) {
+      hasLoadedRoundsRef.current = true;
+      seenNewRoundIdsRef.current = new Set(currentNewIds);
+    } else {
+      let hasNewRound = false;
+      for (const id of currentNewIds) {
+        if (!seenNewRoundIdsRef.current.has(id)) {
+          hasNewRound = true;
+        }
+        seenNewRoundIdsRef.current.add(id);
+      }
+      if (hasNewRound && soundRef.current) {
+        void playChime({ volume: 0.28, resume: false });
+      }
+    }
+
     setRestaurantName(data.restaurant?.name || "Kitchen Display");
-    setTickets((data.rounds || []).map((round) => ({
+    setTickets(incomingRounds.map((round) => ({
       id: round.id,
       table: round.tables?.table_number || "?",
       round: round.round_number,
@@ -82,7 +220,7 @@ function App() {
     })));
     setSummary(data.allDaySummary || []);
     setError("");
-  }, []);
+  }, [playChime]);
 
   const refreshTickets = useLiveSync(
     restaurantSlug ? `/api/kds/${encodeURIComponent(restaurantSlug)}` : null,
@@ -103,23 +241,17 @@ function App() {
     }
   };
 
-  const audio = () => {
-    try {
-      if (!ctxRef.current) ctxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-      if (ctxRef.current.state === "suspended") ctxRef.current.resume();
-      return ctxRef.current;
-    } catch (e) { return null; }
+  const toggleSound = () => {
+    const next = !sound;
+    soundRef.current = next;
+    setSound(next);
+    if (next) {
+      void playChime({ volume: 0.16, resume: true });
+    }
   };
-  const chime = () => {
-    const c = audio(); if (!c) return;
-    [[659.25, 0], [880, 0.18]].forEach(([f, d]) => {
-      const o = c.createOscillator(), g = c.createGain(), s = c.currentTime + d;
-      o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(c.destination);
-      g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.28, s + 0.02); g.gain.exponentialRampToValueAtTime(0.001, s + 0.7);
-      o.start(s); o.stop(s + 0.75);
-    });
+  const testSound = () => {
+    void playChime({ volume: 0.24, resume: true });
   };
-  const toggleSound = () => { const n = !sound; setSound(n); if (n) { audio(); chime(); } };
 
   const advance = async (ticket) => {
     const status = ticket.status === "new" ? "preparing" : ticket.status === "preparing" ? "ready" : "served";
@@ -208,8 +340,27 @@ function App() {
               {tab === k && <motion.span layoutId="kds-filter" className="absolute inset-0 rounded-xl bg-saffron" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <span className="relative">{l} <span className="opacity-75 tabular-nums">{k === "all" ? tickets.length : cnt(k)}</span></span></button>
           ))}
-          <div className="ml-auto flex flex-wrap gap-2">
-            <button onClick={toggleSound} aria-pressed={sound} className={`flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${sound ? "border-emerald-600 text-emerald-600" : C.tab}`}>{sound ? <Volume2 size={20} /> : <VolumeX size={20} />} Sound Alert: {sound ? "ON" : "OFF"}</button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {sound && audioState === "suspended" && (
+              <button
+                type="button"
+                onClick={testSound}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-100 px-3.5 py-2 text-xs font-extrabold text-amber-900 transition hover:bg-amber-200"
+              >
+                <BellRing size={14} />
+                Tap to enable audio
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={testSound}
+              disabled={!sound}
+              className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-bold disabled:opacity-45 ${C.tab}`}
+            >
+              <Volume2 size={16} />
+              Test Sound
+            </button>
+            <button onClick={toggleSound} aria-pressed={sound} className={`flex min-h-[44px] items-center gap-2 rounded-xl border-2 px-4 py-2.5 font-bold ${sound ? "border-emerald-600 text-emerald-600" : C.tab}`}>{sound ? <Volume2 size={20} /> : <VolumeX size={20} />} Sound Alert: {sound ? "ON" : "OFF"}</button>
           </div>
         </div>
       </header>

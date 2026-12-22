@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Search, Receipt, ShoppingBag, Plus, Minus, X, ArrowRight, ArrowLeft, CheckCircle2, ChefHat, Flame, Sparkles, CreditCard, Banknote, FileText, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
+import { Search, Receipt, ShoppingBag, Plus, Minus, X, ArrowRight, ArrowLeft, CheckCircle2, ChefHat, Flame, Sparkles, CreditCard, Banknote, FileText, RefreshCw, Loader2, ShieldCheck, Lock } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import useLiveSync from "../hooks/useLiveSync";
 import { downloadGstInvoicePdf } from "../lib/invoicePdf";
+import ReceiptActionsBar from "./receipts/ReceiptActionsBar";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -49,6 +50,8 @@ function App() {
   const [sessionStatus, setSessionStatus] = useState("active");
   const [serverBill, setServerBill] = useState({ subtotal: 0, cgst: 0, sgst: 0, grandTotal: 0 });
   const [pageError, setPageError] = useState("");
+  const [sessionClosed, setSessionClosed] = useState(false);
+  const [closedReason, setClosedReason] = useState("");
   const [cart, setCart] = useState({});
   const [por, setPor] = useState({});
   const [drawer, setDrawer] = useState(false);
@@ -104,6 +107,48 @@ function App() {
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
 
+  const clearStoredSession = useCallback((closedSessionId) => {
+    try {
+      localStorage.removeItem("tabletap_session_id");
+      localStorage.removeItem("tabletap_cart");
+      sessionStorage.removeItem("tabletap_session_id");
+      sessionStorage.removeItem("tabletap_cart");
+      if (closedSessionId) {
+        localStorage.removeItem(`tabletap_cart_${closedSessionId}`);
+        sessionStorage.removeItem(`tabletap_cart_${closedSessionId}`);
+      }
+    } catch {
+      // Ignore storage access errors in private/restricted browsers.
+    }
+  }, []);
+
+  const isSessionClosedMessage = (message) =>
+    /active table session|no longer has that active session|session not found|session.*(closed|settled|expired)/i.test(
+      String(message || ""),
+    );
+
+  const handleSessionClosed = useCallback((message) => {
+    setSessionClosed(true);
+    setClosedReason(
+      message || "This table bill has already been settled or closed.",
+    );
+    clearStoredSession(sessionId);
+    setSessionId("");
+    setCart({});
+    setDrawer(false);
+    setUpi(false);
+    setBusy(false);
+    setPageError("");
+    setErr("");
+  }, [clearStoredSession, sessionId]);
+
+  const checkInUrl =
+    restaurantSlug && tableNumber
+      ? `/r/${encodeURIComponent(restaurantSlug)}/t/${encodeURIComponent(tableNumber)}`
+      : tableNumber
+        ? `/checkin?table=${encodeURIComponent(tableNumber)}${restaurantSlug ? `&slug=${encodeURIComponent(restaurantSlug)}` : ""}`
+        : `/checkin${restaurantSlug ? `?slug=${encodeURIComponent(restaurantSlug)}` : ""}`;
+
   const receiveBill = useCallback((data) => {
     if (data.restaurant.slug) {
       setRestaurantSlug(data.restaurant.slug);
@@ -137,20 +182,30 @@ function App() {
         paid_at: data.invoice.paid_at ? new Date(data.invoice.paid_at) : new Date(data.invoice.created_at),
       };
       setPay({ mode: "paid", inv: data.invoice.invoice_number, at: savedInvoice.paid_at, via: data.invoice.payment_method });
+    } else if (data.session.status === "closed" || data.session.status === "cancelled") {
+      handleSessionClosed("This table session has already been closed.");
+      return;
     } else {
       setPay(null);
     }
     setPageError("");
-  }, []);
+  }, [handleSessionClosed]);
 
   useLiveSync(
-    sessionId ? `/api/sessions/${encodeURIComponent(sessionId)}/bill` : null,
+    sessionId && !sessionClosed ? `/api/sessions/${encodeURIComponent(sessionId)}/bill` : null,
     receiveBill,
-    (syncError) => setPageError(syncError.message),
-    { intervalMs: 12000, enabled: Boolean(sessionId) && (view === "bill" || sessionStatus !== "paid") },
+    (syncError) => {
+      const msg = syncError?.message || "";
+      if (/HTTP 404|HTTP 409/.test(msg) || isSessionClosedMessage(msg)) {
+        handleSessionClosed("This table bill has already been settled or closed.");
+        return;
+      }
+      setPageError(msg);
+    },
+    { intervalMs: 12000, enabled: Boolean(sessionId) && !sessionClosed && (view === "bill" || sessionStatus !== "paid") },
   );
 
-  const locked = sessionStatus === "paid" || (pay && pay.mode === "paid");
+  const locked = sessionClosed || sessionStatus === "paid" || (pay && pay.mode === "paid");
   const billRequested = sessionStatus === "bill_requested";
   const key = (id, p) => id + "|" + (p || "-");
   const add = (d, p, delta) => { if (locked) return; setCart((c) => { const k = key(d.id, p), n = { ...c }; const v = (n[k] || 0) + delta; if (v <= 0) delete n[k]; else n[k] = v; return n; }); };
@@ -177,7 +232,7 @@ function App() {
 
   const list = menu.filter((d) => (cat === "All" || d.cat === cat) && (!vegOnly || d.veg) && (!best || d.best) && (d.name + " " + d.desc).toLowerCase().includes(q.toLowerCase()));
   const send = async () => {
-    if (!lines.length) return;
+    if (!lines.length || sessionClosed || locked) return;
     if (!sessionId) { setPageError("Verify a table PIN on the check-in screen before placing an order."); return; }
     setBusy(true);
     try {
@@ -195,7 +250,13 @@ function App() {
         }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not send this order.");
+      if (!response.ok) {
+        if (response.status === 409 && isSessionClosedMessage(result.error)) {
+          handleSessionClosed(result.error);
+          return;
+        }
+        throw new Error(result.error || "Could not send this order.");
+      }
       setCart({});
       setNote("");
       setDrawer(false);
@@ -207,13 +268,20 @@ function App() {
     }
   };
   const requestBill = async () => {
+    if (sessionClosed || locked) return;
     if (!sessionId) { setPageError("Verify a table PIN before requesting the bill."); return; }
     if (billRequested) return;
     setBusy(true);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/request-bill`, { method: "POST" });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not request the bill.");
+      if (!response.ok) {
+        if (response.status === 404 || (response.status === 409 && isSessionClosedMessage(result.error))) {
+          handleSessionClosed(result.error);
+          return;
+        }
+        throw new Error(result.error || "Could not request the bill.");
+      }
       setSessionStatus(result.session.status);
       setUpi(false);
       setToast("Bill requested • Please pay at the counter.");
@@ -236,7 +304,13 @@ function App() {
       });
       const order = await response.json();
       if (response.status === 503) setOnlineUnavailable(true);
-      if (!response.ok) throw new Error(order.error || "Could not start online payment.");
+      if (!response.ok) {
+        if (response.status === 404 || (response.status === 409 && isSessionClosedMessage(order.error))) {
+          handleSessionClosed(order.error);
+          return;
+        }
+        throw new Error(order.error || "Could not start online payment.");
+      }
 
       const loaded = await loadRazorpayCheckout();
       if (!loaded) throw new Error("Secure checkout could not load. Please request the bill and pay at the counter.");
@@ -321,7 +395,8 @@ function App() {
     }
   };
   const reset = () => {
-    window.location.href = `/checkin?slug=${encodeURIComponent(restaurantSlug)}&table=${encodeURIComponent(tableNumber)}`;
+    clearStoredSession(sessionId);
+    window.location.href = checkInUrl;
   };
   const lastN = rounds.length;
 
@@ -357,9 +432,56 @@ function App() {
       </div>
 
       {pageError && <p role="alert" className="mx-4 mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{pageError}</p>}
-      {!sessionId && <p className="mx-4 mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Please <a href={`/checkin?slug=${encodeURIComponent(restaurantSlug)}&table=${encodeURIComponent(tableNumber)}`} className="underline">verify your table PIN</a> before ordering.</p>}
+      <AnimatePresence mode="wait">
+        {sessionClosed && (
+          <motion.section
+            key="session-closed"
+            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.98 }}
+            transition={{ duration: 0.24 }}
+            className="mx-4 mt-5 rounded-3xl border border-[#E8DCE5] bg-white p-6 text-center shadow-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FDF2F8] text-[#6B214F]">
+              <Lock size={26} />
+            </div>
+            <h2 className="mt-4 text-xl font-black text-[#1F131B]">Session Closed</h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#63545E]">
+              This table bill has already been settled or closed. No new orders can be added to this session.
+            </p>
+            {closedReason && (
+              <p className="mt-2 rounded-xl border border-[#E8DCE5] bg-[#FAF6F9] px-3 py-2 text-xs font-semibold text-[#63545E]">
+                {closedReason}
+              </p>
+            )}
+            <div className="mt-5 space-y-2.5">
+              <button
+                type="button"
+                onClick={reset}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#6B214F] px-4 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#50163B]"
+              >
+                <RefreshCw size={17} />
+                Start Fresh / Re-scan Table
+              </button>
+              {pay?.mode === "paid" && (
+                <button
+                  type="button"
+                  onClick={() => setRcpt(true)}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[#E8DCE5] bg-[#FAF6F9] px-4 py-3 text-sm font-bold text-[#1F131B] transition hover:border-[#6B214F] hover:text-[#6B214F]"
+                >
+                  <FileText size={16} />
+                  View Last Receipt
+                </button>
+              )}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
+      {!sessionClosed && !sessionId && <p className="mx-4 mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Please <a href={checkInUrl} className="underline">verify your table PIN</a> before ordering.</p>}
 
-      {view === "menu" && (
+      {!sessionClosed && view === "menu" && (
         <main className="space-y-3 px-4 pb-32 pt-3">
           {locked && <p className="rounded-xl bg-emerald-50 p-3 text-center text-sm font-semibold text-[#16A34A]">This bill is paid. Start a new session to order again.</p>}
           {menuLoading && Array.from({ length: 4 }, (_, index) => <div key={index} className="rounded-2xl border border-[#EAE4DA] bg-white p-4"><div className="skeleton h-4 w-2/5 rounded-full" /><div className="skeleton mt-3 h-3 w-4/5 rounded-full" /><div className="mt-4 flex justify-between"><div className="skeleton h-4 w-16 rounded-full" /><div className="skeleton h-9 w-20 rounded-xl" /></div></div>)}
@@ -389,7 +511,7 @@ function App() {
         </main>
       )}
 
-      {view === "bill" && (
+      {!sessionClosed && view === "bill" && (
         <main className="space-y-4 px-4 pb-10 pt-4">
           <div className="flex items-center justify-between"><h2 className="text-xl font-black">Running Bill</h2>
             {locked ? <span className="flex items-center gap-1 rounded-full bg-[#16A34A] px-3 py-1 text-sm font-black text-white"><CheckCircle2 size={16} />PAID</span> : <span className="text-sm font-semibold text-stone-500">Table #{tableNumber}</span>}</div>
@@ -433,7 +555,7 @@ function App() {
       )}
 
       <AnimatePresence>
-      {view === "menu" && cCount > 0 && !drawer && (
+      {!sessionClosed && view === "menu" && cCount > 0 && !drawer && (
         <motion.div initial={{ y: 90, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 90, opacity: 0 }} className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-lg p-3">
           <button onClick={() => setDrawer(true)} className="flex w-full items-center justify-between rounded-2xl bg-ink px-4 py-3.5 text-white shadow-2xl">
             <span className="flex items-center gap-2 font-bold"><ShoppingBag size={18} /><motion.span key={cCount} initial={{ scale: 1.35 }} animate={{ scale: 1 }} className="inline-flex min-w-5 items-center justify-center rounded-full bg-white/15 px-1.5 py-0.5 text-xs tabular-nums">{cCount}</motion.span> item{cCount > 1 ? "s" : ""} • <span className="font-mono tabular-nums">{R(cSub)}</span></span>
@@ -460,7 +582,7 @@ function App() {
               <div className="mt-4 space-y-1 border-t-2 border-dashed border-stone-200 pt-3 text-sm">
                 <p className="flex justify-between"><span>Round subtotal</span><b>{R2(cSub)}</b></p><p className="flex justify-between text-stone-600"><span>GST estimate ({gstRate}%)</span><span>{R2(cSub * gstRate / 100)}</span></p>
                 <p className="flex justify-between text-lg font-black"><span>Round total</span><span>{R2(cSub * (1 + gstRate / 100))}</span></p></div>
-              <button onClick={send} disabled={busy || !sessionId} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#EA580C] py-4 font-extrabold text-white shadow-lg disabled:opacity-50">{busy ? "Sending…" : "Send Order to Kitchen"} <ArrowRight size={18} /></button>
+              <button onClick={send} disabled={busy || !sessionId || sessionClosed || locked} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#EA580C] py-4 font-extrabold text-white shadow-lg disabled:opacity-50">{busy ? "Sending…" : sessionClosed ? "Session Closed" : "Send Order to Kitchen"} <ArrowRight size={18} /></button>
             </>)}
           </motion.div></div>)}
       </AnimatePresence>
@@ -488,8 +610,38 @@ function App() {
               <p className="flex justify-between"><span>Subtotal</span><span>{R2(sub)}</span></p><p className="flex justify-between"><span>CGST {gstRate / 2}%</span><span>{R2(cg)}</span></p><p className="flex justify-between"><span>SGST {gstRate / 2}%</span><span>{R2(sg)}</span></p>
               <p className="mt-1 flex justify-between text-sm font-black"><span>GRAND TOTAL</span><span>{R(grand)}</span></p><p className="mt-2 text-center font-bold">PAID ✔ Thank you, visit again!</p>
             </div>
-            <button onClick={downloadReceipt} className="mt-3 w-full rounded-xl bg-[#16A34A] py-3 font-bold text-white">Download GST Receipt (PDF)</button>
-            <button onClick={() => setRcpt(false)} className="mt-2 w-full rounded-xl bg-[#1C1917] py-3 font-bold text-white">Close</button>
+            <div className="mt-3">
+              <ReceiptActionsBar
+                invoice={invoice || {
+                  invoice_number: pay.inv,
+                  paid_at: pay.at,
+                  payment_method: pay.via,
+                  subtotal: sub,
+                  discount_amount: serverBill.discount ?? 0,
+                  cgst_amount: cg,
+                  sgst_amount: sg,
+                  grand_total: grand,
+                }}
+                restaurant={restaurantInfo}
+                table={{ table_number: tableNumber }}
+                session={{ id: sessionId, status: sessionStatus }}
+                rounds={rounds.map((round) => ({
+                  round_number: round.n,
+                  items: round.items.map((item) => ({
+                    name: item.name,
+                    portion: item.portion,
+                    quantity: item.q,
+                    unit_price: item.p,
+                  })),
+                }))}
+                bill={{
+                  ...serverBill,
+                  gstRate,
+                }}
+                onDownloadPdf={downloadReceipt}
+              />
+            </div>
+            <button onClick={() => setRcpt(false)} className="mt-2 min-h-[44px] w-full rounded-xl bg-[#1F131B] py-3 font-bold text-white hover:bg-[#6B214F]">Close</button>
           </div></div>)}
 
       <AnimatePresence>

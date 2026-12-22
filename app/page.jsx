@@ -29,7 +29,11 @@ export default function Home() {
             <a href="#how-it-works" className="transition hover:text-saffron">How it works</a>
             <a href="#footer" className="transition hover:text-saffron">For restaurants</a>
           </div>
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            <Link href="/login?next=/kds" className="hidden items-center gap-1.5 rounded-xl border border-[#E8DCE5] bg-white/80 px-3 py-2 text-sm font-bold text-[#63545E] transition hover:border-[#6B214F]/40 hover:text-[#6B214F] md:inline-flex">
+              <ChefHat size={15} />
+              Staff / Kitchen Login
+            </Link>
             <Link href="/login" className="rounded-xl px-3 py-2.5 text-sm font-bold text-[#63545E] transition hover:bg-white">Owner Login</Link>
             <Link href="/signup" className="rounded-xl bg-[#6B214F] px-4 py-2.5 text-sm font-extrabold text-white shadow-md shadow-[#50163B]/15 transition hover:-translate-y-0.5 hover:bg-[#50163B] sm:px-5">Start Free Trial</Link>
           </div>
@@ -162,11 +166,16 @@ export default function Home() {
         </div>
       </section>
 
-      <footer id="footer" className="border-t border-[#EAE4DA] px-5 py-7 sm:px-8">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 text-sm text-stone-500 sm:flex-row sm:items-center sm:justify-between">
+      <footer id="footer" className="border-t border-[#E8DCE5] px-5 py-7 sm:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 text-sm text-[#63545E] sm:flex-row sm:items-center sm:justify-between">
           <Link href="/" className="font-extrabold tracking-[-.04em] text-ink">Table<span className="text-saffron">Tap</span></Link>
           <p>Thoughtful tools for the places that feed us.</p>
-          <a href="#top" className="inline-flex items-center gap-1 font-bold text-stone-600 hover:text-saffron">Back to top <ArrowDownRight size={14} /></a>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link href="/login?next=/kds" className="inline-flex items-center gap-1.5 font-bold text-[#6B214F] transition hover:text-[#50163B]">
+              <ChefHat size={14} /> Staff / Kitchen Login
+            </Link>
+            <a href="#top" className="inline-flex items-center gap-1 font-bold text-[#63545E] hover:text-[#6B214F]">Back to top <ArrowDownRight size={14} /></a>
+          </div>
         </div>
       </footer>
     </main>
