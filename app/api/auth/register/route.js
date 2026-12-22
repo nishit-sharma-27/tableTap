@@ -28,19 +28,19 @@ export async function POST(request) {
   }
 
   try {
+    if (await prisma.users.findUnique({ where: { email: body.email }, select: { id: true } })) {
+      return errorResponse("An account already exists for that email.", 409);
+    }
+
+    const base = slugBase(body.restaurantName);
+    let slug = base;
+    let suffix = 2;
+    while (await prisma.restaurants.findUnique({ where: { slug }, select: { id: true } })) {
+      slug = `${base.slice(0, 96)}-${suffix++}`;
+    }
+
     const passwordHash = await hashPassword(body.password);
     const result = await prisma.$transaction(async (tx) => {
-      if (await tx.users.findUnique({ where: { email: body.email }, select: { id: true } })) {
-        throw Object.assign(new Error("An account already exists for that email."), { status: 409 });
-      }
-
-      const base = slugBase(body.restaurantName);
-      let slug = base;
-      let suffix = 2;
-      while (await tx.restaurants.findUnique({ where: { slug }, select: { id: true } })) {
-        slug = `${base.slice(0, 96)}-${suffix++}`;
-      }
-
       const user = await tx.users.create({
         data: {
           id: randomUUID(),
@@ -79,7 +79,7 @@ export async function POST(request) {
       });
 
       return { user, restaurant };
-    });
+    }, { maxWait: 10_000, timeout: 15_000 });
 
     const token = await createSessionToken({
       userId: result.user.id,

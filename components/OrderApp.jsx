@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Search, Receipt, ShoppingBag, Plus, Minus, X, ArrowRight, ArrowLeft, CheckCircle2, ChefHat, Flame, CreditCard, Banknote, FileText, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
+import { Search, Receipt, ShoppingBag, Plus, Minus, X, ArrowRight, ArrowLeft, CheckCircle2, ChefHat, Flame, Sparkles, CreditCard, Banknote, FileText, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import useLiveSync from "../hooks/useLiveSync";
 import { downloadGstInvoicePdf } from "../lib/invoicePdf";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const VegMark = ({ veg }) => <span className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2 w-2 rounded-full ${veg ? "bg-[#16A34A]" : "bg-red-600"}`} /></span>;
+const VegMark = ({ veg }) => <span className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2 w-2 ${veg ? "rounded-sm bg-[#16A34A]" : "bg-red-600 [clip-path:polygon(50%_0,0_100%,100%_100%)]"}`} /></span>;
 const CHIPS = ["Less Spicy", "Extra Butter", "No Onion/Garlic", "Serve Hot Together"];
 let razorpayScriptPromise;
 
@@ -35,6 +36,7 @@ function App() {
   const [now, setNow] = useState(Date.now());
   const [rounds, setRounds] = useState([]);
   const [menu, setMenu] = useState([]);
+  const [menuLoading, setMenuLoading] = useState(true);
   const [categories, setCategories] = useState(["All"]);
   const [sessionId, setSessionId] = useState("");
   const [tableNumber, setTableNumber] = useState("");
@@ -93,8 +95,9 @@ function App() {
         setGstin(data.restaurant.gstin || "");
         setRestaurantInfo(data.restaurant);
         setGstRate(Number(data.restaurant.gst_rate) || 5);
+        setMenuLoading(false);
       })
-      .catch((error) => { if (active) setPageError(error.message); });
+      .catch((error) => { if (active) { setPageError(error.message); setMenuLoading(false); } });
     return () => { active = false; };
   }, [restaurantSlug]);
 
@@ -323,31 +326,34 @@ function App() {
   const lastN = rounds.length;
 
   return (
-    <div className="mx-auto min-h-screen max-w-md border-x border-stone-200 bg-[#FAFAF9] text-[#1C1917] shadow-xl">
-      <div className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FAFAF9]/95 backdrop-blur">
+    <div className="culinary-grid mx-auto min-h-screen max-w-lg border-x border-[#E8DCE5] bg-canvas text-ink shadow-warm">
+      <div className="sticky top-0 z-30 border-b border-[#E8DCE5] bg-[#FAF6F9]/95 backdrop-blur-xl">
         <div className="flex items-center gap-2 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 truncate font-black leading-tight"><ChefHat size={18} className="text-[#EA580C]" />{restaurantName}</p>
-            <p className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${billRequested ? "bg-red-50 text-red-700" : "bg-emerald-50 text-[#16A34A]"}`}><ShieldCheck size={12} />Table #{tableNumber} • {sessionStatus === "paid" ? "Paid" : billRequested ? "Bill Requested" : sessionId ? "Active Session" : "No Active Session"}</p>
+            <p className="flex items-center gap-1.5 truncate font-extrabold leading-tight"><ChefHat size={18} className="text-saffron" />{restaurantName}</p>
+            <p className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${billRequested ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}><ShieldCheck size={12} />Table #{tableNumber} • {sessionStatus === "paid" ? "Paid" : billRequested ? "Bill Requested" : sessionId ? "Active Session" : "No Active Session"}</p>
           </div>
-          <button onClick={() => setView(view === "menu" ? "bill" : "menu")} className="relative flex shrink-0 items-center gap-1.5 rounded-full bg-[#EA580C] px-3.5 py-2 text-sm font-extrabold text-white shadow">
+          <button onClick={() => setView(view === "menu" ? "bill" : "menu")} className="relative flex shrink-0 items-center gap-1.5 rounded-full bg-saffron px-3.5 py-2 text-sm font-extrabold text-white shadow-md shadow-orange-900/10">
             {view === "menu" ? <><Receipt size={16} />Running Bill ({R2(grand)})</> : <><ArrowLeft size={16} />Back to Menu</>}
             {lastN > 0 && view === "menu" && <span className="absolute -bottom-2.5 right-2 flex items-center gap-1 rounded-full bg-[#16A34A] px-2 py-0.5 text-[10px] font-bold text-white"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />{lastN} Round{lastN > 1 ? "s" : ""} Sent</span>}
           </button>
         </div>
         {view === "menu" && (
           <div className="space-y-2 px-4 pb-2 pt-2">
-            <div className="relative"><Search size={16} className="absolute left-3 top-3 text-stone-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search paneer, naan, dal, biryani..." className="w-full rounded-xl border border-[#E7E5E4] bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-orange-200" /></div>
+            <div className="relative"><Search size={16} className="absolute left-3 top-3 text-stone-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search paneer, naan, dal, biryani..." className="w-full rounded-xl border border-[#EAE4DA] bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-saffron focus:ring-2 focus:ring-orange-100" /></div>
             <div className="flex items-center gap-2">
-              <button role="switch" aria-checked={vegOnly} onClick={() => setVegOnly(!vegOnly)} className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold ${vegOnly ? "border-[#16A34A] bg-emerald-50 text-[#16A34A]" : "border-[#E7E5E4] bg-white text-stone-600"}`}>
+              <button role="switch" aria-checked={vegOnly} onClick={() => setVegOnly(!vegOnly)} className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold ${vegOnly ? "border-[#16A34A] bg-emerald-50 text-[#16A34A]" : "border-[#EAE4DA] bg-white text-stone-600"}`}>
                 <VegMark veg /> Pure Veg Only
                 <span className={`relative h-4 w-7 rounded-full ${vegOnly ? "bg-[#16A34A]" : "bg-stone-300"}`}><span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${vegOnly ? "left-3.5" : "left-0.5"}`} /></span>
               </button>
-              <button onClick={() => setBest(!best)} aria-pressed={best} className={`flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${best ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}><Flame size={13} />Bestsellers</button>
+              <button onClick={() => setBest(!best)} aria-pressed={best} className={`flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold ${best ? "border-saffron bg-saffron text-white" : "border-[#EAE4DA] bg-white text-stone-600"}`}><Flame size={13} />Bestsellers</button>
             </div>
-            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">{categories.map((c) => <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold ${cat === c ? "bg-[#1C1917] text-white" : "border border-[#E7E5E4] bg-white text-stone-600"}`}>{c}</button>)}</div>
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 hide-scrollbar">{categories.map((c) => <button key={c} onClick={() => setCat(c)} className={`relative shrink-0 rounded-full px-3.5 py-1.5 text-sm font-bold ${cat === c ? "text-white" : "border border-[#EAE4DA] bg-white text-stone-600"}`}>{cat === c && <motion.span layoutId="order-category" className="absolute inset-0 rounded-full bg-ink" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">{c}</span></button>)}</div>
           </div>
         )}
+        <div className="grid grid-cols-2 gap-1 border-t border-[#EAE4DA] px-4 py-2">
+          {["menu", "bill"].map((item) => <button key={item} onClick={() => setView(item)} className={`relative rounded-xl px-3 py-2.5 text-sm font-extrabold ${view === item ? "text-saffron" : "text-stone-500"}`}>{view === item && <motion.span layoutId="order-view" className="absolute inset-0 rounded-xl bg-orange-50" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}<span className="relative">{item === "menu" ? "Menu" : `My Bill & Orders${lastN ? ` · ${lastN}` : ""}`}</span></button>)}
+        </div>
       </div>
 
       {pageError && <p role="alert" className="mx-4 mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{pageError}</p>}
@@ -356,26 +362,28 @@ function App() {
       {view === "menu" && (
         <main className="space-y-3 px-4 pb-32 pt-3">
           {locked && <p className="rounded-xl bg-emerald-50 p-3 text-center text-sm font-semibold text-[#16A34A]">This bill is paid. Start a new session to order again.</p>}
-          {list.length === 0 && <p className="py-12 text-center text-stone-500">{menu.length ? "No dishes match your filters." : "Loading menu…"}</p>}
-          {list.map((d) => {
+          {menuLoading && Array.from({ length: 4 }, (_, index) => <div key={index} className="rounded-2xl border border-[#EAE4DA] bg-white p-4"><div className="skeleton h-4 w-2/5 rounded-full" /><div className="skeleton mt-3 h-3 w-4/5 rounded-full" /><div className="mt-4 flex justify-between"><div className="skeleton h-4 w-16 rounded-full" /><div className="skeleton h-9 w-20 rounded-xl" /></div></div>)}
+          {!menuLoading && list.length === 0 && <p className="py-12 text-center text-stone-500">{menu.length ? "No dishes match your filters." : "The menu is not available yet."}</p>}
+          {list.map((d, index) => {
             const hp = d.half !== null, p = hp ? por[d.id] || "Full" : null, price = p === "Half" ? d.half : d.full, qty = cart[key(d.id, p)] || 0;
             const other = hp ? cart[key(d.id, p === "Half" ? "Full" : "Half")] || 0 : 0;
             return (
-              <div key={d.id} className={`rounded-2xl border border-[#E7E5E4] bg-white p-4 ${d.sold ? "opacity-50" : ""}`}>
-                <div className="flex items-center gap-2"><VegMark veg={d.veg} /><p className="font-extrabold">{d.name}</p>{d.best && <span className="flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-black text-[#EA580C]"><Flame size={10} />Bestseller</span>}</div>
+              <motion.article key={d.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, delay: Math.min(index * 0.035, 0.24) }} whileHover={{ y: -2 }} className={`rounded-2xl border border-[#EAE4DA] bg-white p-4 shadow-card/50 ${d.sold ? "opacity-55 grayscale-[.15]" : ""}`}>
+                <div className="flex items-center gap-2"><VegMark veg={d.veg} /><p className="font-extrabold">{d.name}</p>{d.best && <span className="flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800"><Sparkles size={10} />Bestseller</span>}</div>
                 <p className="mt-1 text-xs text-stone-500">{d.desc}</p>
                 <div className="mt-3 flex items-center gap-3">
-                  {hp && <div className="flex rounded-full bg-stone-100 p-0.5">{["Half", "Full"].map((x) => <button key={x} disabled={d.sold} onClick={() => setPor({ ...por, [d.id]: x })} className={`rounded-full px-3 py-1 text-xs font-bold ${p === x ? "bg-white text-[#EA580C] shadow" : "text-stone-500"}`}>{x}</button>)}</div>}
-                  <p className="text-lg font-black">{R(price)}</p>
+                  {hp && <div className="flex rounded-full bg-stone-100 p-0.5">{["Half", "Full"].map((x) => <button key={x} disabled={d.sold} onClick={() => setPor({ ...por, [d.id]: x })} className={`relative rounded-full px-3 py-1 text-xs font-bold ${p === x ? "text-saffron" : "text-stone-500"}`}>{p === x && <motion.span layoutId={`portion-${d.id}`} className="absolute inset-0 rounded-full bg-white shadow-sm" />}<span className="relative">{x}</span></button>)}</div>}
+                  <p className="font-mono text-lg font-bold tabular-nums">{R(price)}</p>
                   <div className="ml-auto">
                     {d.sold ? <button disabled className="rounded-xl bg-stone-200 px-4 py-2 text-sm font-bold text-stone-500">Sold Out</button>
-                      : qty === 0 ? <button disabled={locked} onClick={() => add(d, p, 1)} className="flex items-center gap-1 rounded-xl bg-[#EA580C] px-4 py-2 text-sm font-extrabold text-white disabled:opacity-40"><Plus size={16} />Add</button>
-                      : <div className="flex items-center gap-2 rounded-xl bg-[#EA580C] px-1 py-1 text-white"><button aria-label="Remove one" onClick={() => add(d, p, -1)} className="p-1.5"><Minus size={15} /></button><span className="w-4 text-center font-black">{qty}</span><button aria-label="Add one" onClick={() => add(d, p, 1)} className="p-1.5"><Plus size={15} /></button></div>}
+                      : <AnimatePresence mode="wait" initial={false}>{qty === 0
+                        ? <motion.button key="add" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} disabled={locked} onClick={() => add(d, p, 1)} className="flex items-center gap-1 rounded-xl bg-saffron px-4 py-2 text-sm font-extrabold text-white shadow-sm disabled:opacity-40"><Plus size={16} />ADD</motion.button>
+                        : <motion.div key="quantity" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} className="flex items-center gap-2 rounded-xl bg-saffron px-1 py-1 text-white"><button aria-label="Remove one" onClick={() => add(d, p, -1)} className="p-1.5"><Minus size={15} /></button><span className="w-4 text-center font-mono font-bold">{qty}</span><button aria-label="Add one" onClick={() => add(d, p, 1)} className="p-1.5"><Plus size={15} /></button></motion.div>}</AnimatePresence>}
                   </div>
                 </div>
                 {other > 0 && <p className="mt-2 text-xs font-semibold text-[#16A34A]">Also in cart: {other} × {p === "Half" ? "Full" : "Half"}</p>}
                 {d.sold && <p className="mt-2 text-xs font-bold text-red-600">Sold out right now • updated live by the kitchen</p>}
-              </div>
+              </motion.article>
             );
           })}
         </main>
@@ -386,12 +394,22 @@ function App() {
           <div className="flex items-center justify-between"><h2 className="text-xl font-black">Running Bill</h2>
             {locked ? <span className="flex items-center gap-1 rounded-full bg-[#16A34A] px-3 py-1 text-sm font-black text-white"><CheckCircle2 size={16} />PAID</span> : <span className="text-sm font-semibold text-stone-500">Table #{tableNumber}</span>}</div>
           {rounds.length === 0 && <div className="rounded-2xl border border-dashed border-stone-300 p-8 text-center text-stone-500">No orders yet.<button onClick={() => setView("menu")} className="mt-2 block w-full font-bold text-[#EA580C]">Browse the menu</button></div>}
-          {rounds.map((r) => { const s = status(r); const col = s === "Preparing" ? "bg-amber-100 text-amber-800" : s === "Ready to Serve" ? "bg-emerald-100 text-emerald-800" : "bg-[#16A34A] text-white"; return (
-            <div key={r.n} className="rounded-2xl border border-[#E7E5E4] bg-white p-4">
+          {rounds.map((r) => { const s = status(r); const col = s === "Preparing" ? "bg-amber-100 text-amber-800" : s === "Ready to Serve" ? "bg-emerald-100 text-emerald-800" : "bg-[#16A34A] text-white"; const stage = Math.max(0, ["new", "preparing", "ready", "served"].indexOf(r.status)); return (
+            <motion.article key={r.n} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-[#EAE4DA] bg-white p-4 shadow-card">
               <div className="flex items-center justify-between"><p className="font-black">Round {r.n} <span className="text-xs font-semibold text-stone-500">• {ago(r)}</span></p><span className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${col}`}>{s === "Preparing" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-600" />}{s}</span></div>
+              <div className="mt-4 grid grid-cols-4">
+                {["Sent", "Cooking", "Ready", "Served"].map((label, index) => <div key={label} className="relative text-center">
+                  {index < 3 && <span className={`absolute left-1/2 top-3.5 h-px w-full ${index < stage ? "bg-emerald-500" : "bg-stone-200"}`} />}
+                  <span className={`relative mx-auto flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-extrabold ${index < stage ? "bg-emerald-600 text-white" : index === stage ? "bg-orange-100 text-saffron ring-2 ring-orange-200" : "bg-stone-100 text-stone-400"}`}>
+                    {index === stage && <motion.span className="absolute inset-0 rounded-full bg-orange-300/50" animate={{ scale: [1, 1.45], opacity: [0.55, 0] }} transition={{ duration: 1.6, repeat: Infinity }} />}
+                    <span className="relative">{index < stage ? <CheckCircle2 size={13} /> : index + 1}</span>
+                  </span>
+                  <span className={`mt-1 block text-[9px] font-bold ${index <= stage ? "text-stone-700" : "text-stone-400"}`}>{label}</span>
+                </div>)}
+              </div>
               <div className="mt-2 divide-y divide-stone-100">{r.items.map((i, k) => <div key={k} className="flex items-center gap-2 py-2 text-sm"><VegMark veg={i.veg} /><span className="flex-1">{i.q} × {i.name}{i.portion && <span className="ml-1.5 rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold">{i.portion}</span>}</span><b>{R(i.q * i.p)}</b></div>)}</div>
               {r.note && <p className="mt-1 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">Note: {r.note}</p>}
-            </div>); })}
+            </motion.article>); })}
           {rounds.length > 0 && (
             <div className="rounded-2xl border border-[#E7E5E4] bg-white p-4 text-sm">
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-500">GST Bill Summary</p>
@@ -414,17 +432,21 @@ function App() {
         </main>
       )}
 
+      <AnimatePresence>
       {view === "menu" && cCount > 0 && !drawer && (
-        <div className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-md p-3">
-          <button onClick={() => setDrawer(true)} className="flex w-full items-center justify-between rounded-2xl bg-[#1C1917] px-4 py-3.5 text-white shadow-2xl">
-            <span className="flex items-center gap-2 font-bold"><ShoppingBag size={18} />{cCount} item{cCount > 1 ? "s" : ""} • {R(cSub)}</span>
-            <span className="flex items-center gap-1 rounded-xl bg-[#EA580C] px-3 py-1.5 text-sm font-extrabold">Review Order <ArrowRight size={16} /></span>
+        <motion.div initial={{ y: 90, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 90, opacity: 0 }} className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-lg p-3">
+          <button onClick={() => setDrawer(true)} className="flex w-full items-center justify-between rounded-2xl bg-ink px-4 py-3.5 text-white shadow-2xl">
+            <span className="flex items-center gap-2 font-bold"><ShoppingBag size={18} /><motion.span key={cCount} initial={{ scale: 1.35 }} animate={{ scale: 1 }} className="inline-flex min-w-5 items-center justify-center rounded-full bg-white/15 px-1.5 py-0.5 text-xs tabular-nums">{cCount}</motion.span> item{cCount > 1 ? "s" : ""} • <span className="font-mono tabular-nums">{R(cSub)}</span></span>
+            <span className="flex items-center gap-1 rounded-xl bg-saffron px-3 py-1.5 text-sm font-extrabold">Review Order <ArrowRight size={16} /></span>
           </button>
-        </div>)}
+        </motion.div>)}
 
+      </AnimatePresence>
+
+      <AnimatePresence>
       {drawer && (
-        <div className="fixed inset-0 z-50"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} />
-          <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[90vh] max-w-md overflow-y-auto rounded-t-3xl bg-white p-5">
+        <div className="fixed inset-0 z-50"><motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={() => setDrawer(false)} />
+          <motion.div initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", damping: 30, stiffness: 280 }} className="absolute inset-x-0 bottom-0 mx-auto max-h-[90vh] max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between"><h2 className="text-lg font-black">Round {rounds.length + 1} • Review Order</h2><button aria-label="Close" onClick={() => setDrawer(false)} className="rounded-full p-1.5 hover:bg-stone-100"><X size={20} /></button></div>
             {lines.length === 0 ? <p className="py-8 text-center text-stone-500">Your cart is empty.</p> : (<>
               <div className="mt-2 divide-y divide-stone-100">{lines.map((l) => { const d = menu.find((x) => x.id === l.id); return (
@@ -440,7 +462,8 @@ function App() {
                 <p className="flex justify-between text-lg font-black"><span>Round total</span><span>{R2(cSub * (1 + gstRate / 100))}</span></p></div>
               <button onClick={send} disabled={busy || !sessionId} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#EA580C] py-4 font-extrabold text-white shadow-lg disabled:opacity-50">{busy ? "Sending…" : "Send Order to Kitchen"} <ArrowRight size={18} /></button>
             </>)}
-          </div></div>)}
+          </motion.div></div>)}
+      </AnimatePresence>
 
       {upi && (
         <div className="fixed inset-0 z-50"><div className="absolute inset-0 bg-black/50" onClick={() => !busy && setUpi(false)} />
@@ -469,7 +492,9 @@ function App() {
             <button onClick={() => setRcpt(false)} className="mt-2 w-full rounded-xl bg-[#1C1917] py-3 font-bold text-white">Close</button>
           </div></div>)}
 
-      {toast && <div className="pointer-events-none fixed inset-x-0 top-20 z-[70] flex justify-center px-4"><div className="flex items-center gap-2 rounded-2xl bg-[#16A34A] px-4 py-3 text-sm font-bold text-white shadow-xl"><CheckCircle2 size={18} />{toast}</div></div>}
+      <AnimatePresence>
+        {toast && <motion.div initial={{ opacity: 0, y: -12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8 }} className="pointer-events-none fixed inset-x-0 top-20 z-[70] flex justify-center px-4"><div className="flex items-center gap-2 rounded-2xl bg-[#059669] px-4 py-3 text-sm font-bold text-white shadow-xl"><CheckCircle2 size={18} />{toast}</div></motion.div>}
+      </AnimatePresence>
     </div>
   );
 }

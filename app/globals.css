@@ -2,27 +2,176 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
-body { margin: 0; background: #FAFAF9; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+:root {
+  color-scheme: light;
+  --canvas: #FAF6F9;
+  --surface: #FFFFFF;
+  --line: #E8DCE5;
+  --ink: #1F131B;
+  --plum: #6B214F;
+  --plum-hover: #50163B;
+  --pistachio: #4D7C0F;
+  --saffron: #6B214F;
+}
 
-@keyframes shake { 0%,100%{transform:translateX(0)} 20%,60%{transform:translateX(-6px)} 40%,80%{transform:translateX(6px)} }
+html,
+body {
+  min-height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+:focus-visible {
+  outline: 3px solid rgba(107, 33, 79, 0.55);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--plum);
+  box-shadow: 0 0 0 3px rgba(107, 33, 79, 0.14);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #A9899F transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #A9899F;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.culinary-grid {
+  background-color: var(--canvas);
+  background-image: radial-gradient(rgba(107, 33, 79, 0.08) 0.7px, transparent 0.7px);
+  background-size: 18px 18px;
+}
+
+.hide-scrollbar {
+  scrollbar-width: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes shimmer {
+  100% { transform: translateX(100%); }
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: #EEE8DF;
+}
+
+.skeleton::after {
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent);
+  animation: shimmer 1.5s infinite;
+  content: "";
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
 .shake { animation: shake .4s; }
-@keyframes pop { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:none} }
+
+@keyframes pop {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
 .pop { animation: pop .3s ease-out; }
-@keyframes glow { 0%,100%{box-shadow:0 0 0 0 rgba(234,88,12,.7)} 50%{box-shadow:0 0 0 10px rgba(234,88,12,0)} }
-@keyframes drop { from{opacity:0;transform:translateY(-16px) scale(.97)} to{opacity:1;transform:none} }
+
+@keyframes glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(234,88,12,.7); }
+  50% { box-shadow: 0 0 0 10px rgba(234,88,12,0); }
+}
+
+@keyframes drop {
+  from { opacity: 0; transform: translateY(-16px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+
 .fresh { animation: drop .4s ease-out, glow 1s ease-in-out 4; border-color: #EA580C !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@page zreport-a4 {
+  size: A4;
+  margin: 12mm;
+}
+
+@page zreport-receipt {
+  size: 80mm 297mm;
+  margin: 3mm;
+}
+
 @media print {
   @page { size: A4; margin: 12mm; }
 
-  body { background: #fff; }
-  .qr-print-view {
-    display: block !important;
-    min-height: 0 !important;
-    background: #fff !important;
-  }
+  html,
+  body { background: #fff !important; overflow: visible !important; }
+  body { color: #111 !important; }
+  .qr-print-view { display: block !important; min-height: 0 !important; background: #fff !important; }
   .qr-print-view > div { padding: 0 !important; }
   .qr-print-view main { padding: 0 !important; }
+  .qr-print-view aside,
+  .qr-print-view header,
+  .qr-print-view nav,
+  .qr-print-view .print\:hidden { display: none !important; }
   .qr-print-cards {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -36,6 +185,7 @@ body { margin: 0; background: #FAFAF9; font-family: system-ui, -apple-system, "S
     padding: 8mm !important;
     color: #111 !important;
     box-shadow: none !important;
+    background: #fff !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -43,5 +193,89 @@ body { margin: 0; background: #FAFAF9; font-family: system-ui, -apple-system, "S
     width: 48mm !important;
     height: 48mm !important;
     shape-rendering: crispEdges;
+  }
+
+  body[data-print-mode="zreport"] {
+    background: #fff !important;
+    color: #111 !important;
+    overflow: visible !important;
+  }
+  body[data-print-mode="zreport"] * {
+    visibility: hidden !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root,
+  body[data-print-mode="zreport"] .zreport-print-root * {
+    visibility: visible !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root {
+    page: zreport-a4;
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #111 !important;
+    background: #fff !important;
+    font-size: 9pt !important;
+    line-height: 1.35 !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root.zreport-receipt {
+    page: zreport-receipt;
+    width: 74mm !important;
+    font-size: 7pt !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root *,
+  body[data-print-mode="zreport"] .zreport-print-root *::before,
+  body[data-print-mode="zreport"] .zreport-print-root *::after {
+    color: #111 !important;
+    background-color: transparent !important;
+    border-color: #555 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root [style*="background-color"] {
+    background-color: #777 !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-heading {
+    display: block !important;
+  }
+  body[data-print-mode="zreport"] .zreport-no-print {
+    display: none !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root details > :not(summary) {
+    display: block !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root details > summary {
+    display: none !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root details,
+  body[data-print-mode="zreport"] .zreport-print-root article,
+  body[data-print-mode="zreport"] .zreport-print-root .overflow-x-auto {
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    font-size: 7pt !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root th,
+  body[data-print-mode="zreport"] .zreport-print-root td {
+    padding: 1.5mm 1mm !important;
+    overflow-wrap: anywhere !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root footer {
+    display: flex !important;
+    margin-top: 8mm !important;
+  }
+  body[data-print-mode="zreport"] .zreport-print-root.zreport-receipt footer {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 8mm !important;
   }
 }

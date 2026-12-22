@@ -1,25 +1,28 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut } from "lucide-react";
+import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut, Menu } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import useLiveSync from "../hooks/useLiveSync";
 import { downloadGstInvoicePdf } from "../lib/invoicePdf";
+import Gstr1ExportCard from "./admin/Gstr1ExportCard";
+import ReportsPanel from "./admin/ReportsPanel";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const VegMark = ({ veg }) => <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2.5 w-2.5 rounded-full ${veg ? "bg-[#16A34A]" : "bg-red-600"}`} /></span>;
+const VegMark = ({ veg }) => <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] border-2 ${veg ? "border-[#16A34A]" : "border-red-600"}`}><span className={`h-2.5 w-2.5 ${veg ? "rounded-sm bg-[#16A34A]" : "bg-red-600 [clip-path:polygon(50%_0,0_100%,100%_100%)]"}`} /></span>;
 const Toggle = ({ on, set, label }) => <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`relative h-6 w-11 shrink-0 rounded-full transition ${on ? "bg-[#16A34A]" : "bg-stone-300"}`}><span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} /></button>;
 const Modal = ({ title, onClose, children, wide }) => (
   <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 print:hidden">
-    <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-    <div className={`relative w-full ${wide ? "max-w-lg" : "max-w-md"} max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl`}>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={onClose} />
+    <motion.div initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} className={`relative w-full ${wide ? "max-w-lg" : "max-w-md"} max-h-[90vh] overflow-y-auto rounded-2xl border border-[#EAE4DA] bg-white p-5 shadow-2xl`}>
       <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-extrabold">{title}</h3><button aria-label="Close" onClick={onClose} className="rounded-full p-1.5 hover:bg-stone-100"><X size={20} /></button></div>
       {children}
-    </div>
+    </motion.div>
   </div>
 );
-const Card = ({ children, cls = "" }) => <div className={`rounded-2xl border border-[#E7E5E4] bg-white ${cls}`}>{children}</div>;
+const Card = ({ children, cls = "" }) => <div className={`rounded-2xl border border-[#EAE4DA] bg-white shadow-card ${cls}`}>{children}</div>;
 const inp = "w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#EA580C] focus:ring-2 focus:ring-orange-200";
 
 const urlFor = (origin, slug, table) => `${origin}/r/${encodeURIComponent(slug)}/t/${encodeURIComponent(table)}`;
@@ -46,7 +49,7 @@ const calc = (t) => {
   const gstCents = Math.round(gst * 100), cgstCents = Math.round(gstCents / 2);
   return { sub, disc, gst, half: cgstCents / 100, sgst: (gstCents - cgstCents) / 100, total: Math.round(tx + gst) };
 };
-const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["settings", "Settings", Settings]];
+const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["reports", "Reports", BarChart3], ["settings", "Settings", Settings]];
 const MODE_ICON = { "Counter UPI": Smartphone, "Online UPI": Smartphone, Cash: Banknote, Card: CreditCard };
 const MODE_COL = { "Counter UPI": "#EA580C", "Online UPI": "#F97316", Cash: "#16A34A", Card: "#78716C" };
 const paymentDetails = (method) => {
@@ -103,6 +106,7 @@ const discountedBill = (bill, discount, gstRate) => {
 function App() {
   const [view, setView] = useState("tables");
   const [open, setOpen] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
   const [tables, setTables] = useState([]);
   const [menu, setMenu] = useState([]);
   const [inv, setInv] = useState([]);
@@ -549,18 +553,40 @@ function App() {
   ];
 
   return (
-    <div className={`min-h-screen bg-[#FAFAF9] text-[#1C1917] md:flex ${view === "qr" ? "qr-print-view" : ""}`}>
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-[#E7E5E4] bg-white p-4 md:flex print:hidden">
-        <div className="mb-6 flex items-center gap-2"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EA580C] text-white"><QrCode size={22} /></span><div><p className="font-black leading-none">TableTap</p><p className="text-xs text-stone-500">Owner Admin</p></div></div>
-        <nav className="space-y-1">{NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 font-bold ${view === k ? "bg-orange-50 text-[#EA580C]" : "text-stone-600 hover:bg-stone-100"}`}><Ic size={20} />{l}</button>)}</nav>
-        <p className="mt-auto text-xs text-stone-400">{restaurantName}<br />Live database sync</p>
-        <button onClick={logout} className="mt-3 flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2.5 text-sm font-bold text-stone-700 hover:bg-stone-50"><LogOut size={17} />Logout</button>
+    <div className={`min-h-screen bg-canvas text-ink md:flex ${view === "qr" ? "qr-print-view" : ""}`}>
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-[#34232F] bg-[#1F131B] p-4 text-white lg:flex print:hidden">
+        <div className="mb-8 flex items-center gap-2"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#6B214F] text-white shadow-[0_0_24px_rgba(107,33,79,.55)]"><QrCode size={22} /></span><div><p className="font-extrabold leading-none tracking-tight">TableTap</p><p className="text-xs text-[#B8A5B2]">Owner workspace</p></div></div>
+        <nav className="space-y-1">{NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left font-bold ${view === k ? "text-white" : "text-stone-300 hover:bg-white/[.06] hover:text-white"}`}>
+          {view === k && <motion.span layoutId="admin-nav" className="absolute inset-0 rounded-xl bg-[#6B214F]" />}
+          <Ic size={20} className="relative" /><span className="relative">{l}</span>
+        </button>)}</nav>
+        <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.04] p-3"><p className="truncate text-xs font-bold text-stone-200">{restaurantName}</p><p className="mt-1 flex items-center gap-1.5 text-[10px] text-stone-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Live database sync</p></div>
+        <button onClick={logout} className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2.5 text-sm font-bold text-stone-300 hover:bg-white/[.06] hover:text-white"><LogOut size={17} />Logout</button>
       </aside>
+
+      <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-[#E8DCE5] bg-[#FAF6F9]/95 px-4 py-3 backdrop-blur-md lg:hidden print:hidden">
+        <button aria-label="Open navigation" onClick={() => setMobileNav(true)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E8DCE5] bg-white"><Menu size={20} /></button>
+        <div className="min-w-0 flex-1"><p className="truncate font-extrabold">{restaurantName}</p><p className="text-xs text-[#63545E]">TableTap Admin</p></div>
+        <button onClick={logout} className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E8DCE5] bg-white" aria-label="Logout"><LogOut size={18} /></button>
+      </header>
+      <AnimatePresence>
+        {mobileNav && (
+          <>
+            <motion.button aria-label="Close navigation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMobileNav(false)} className="fixed inset-0 z-[70] bg-[#1F131B]/55 backdrop-blur-sm lg:hidden" />
+            <motion.aside initial={{ x: "-100%" }} animate={{ x: 0 }} exit={{ x: "-100%" }} transition={{ type: "spring", stiffness: 420, damping: 38 }} className="fixed inset-y-0 left-0 z-[71] w-[82%] max-w-xs bg-[#1F131B] p-4 text-white lg:hidden print:hidden">
+              <div className="mb-6 flex items-center justify-between"><div className="flex items-center gap-2"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#6B214F]"><QrCode size={21} /></span><b>TableTap</b></div><button onClick={() => setMobileNav(false)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10"><X size={20} /></button></div>
+              <nav className="space-y-1">{NAV.map(([k, l, Ic]) => <button key={k} onClick={() => { setView(k); setMobileNav(false); }} className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left font-bold ${view === k ? "text-white" : "text-stone-300"}`}>
+                {view === k && <motion.span layoutId="admin-mobile-nav" className="absolute inset-0 rounded-xl bg-[#6B214F]" />}<Ic size={20} className="relative" /><span className="relative">{l}</span>
+              </button>)}</nav>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
 
       <div className="min-w-0 flex-1 pb-24 md:pb-8">
         <header className="space-y-4 p-4 md:p-6 print:hidden">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-3 rounded-2xl border border-[#E7E5E4] bg-white px-4 py-2.5"><Store size={22} className="text-[#EA580C]" /><div><p className="font-extrabold leading-tight">{restaurantName}</p><p className="text-xs text-stone-500">GSTIN: {gstin || "Not configured"}</p></div></div>
+          <div className="flex items-center gap-3 rounded-2xl border border-[#EAE4DA] bg-white px-4 py-2.5 shadow-card"><Store size={22} className="text-saffron" /><div><p className="font-extrabold leading-tight">{restaurantName}</p><p className="text-xs text-stone-500">GSTIN: {gstin || "Not configured"}</p></div></div>
             <button onClick={logout} className="ml-auto flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-bold hover:bg-stone-50"><LogOut size={17} />Logout</button>
             <button onClick={refreshTables} className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-bold hover:bg-stone-50"><RefreshCw size={17} />Refresh</button>
             <div className="ml-auto flex items-center gap-3 rounded-2xl border border-[#E7E5E4] bg-white px-4 py-2.5">
@@ -586,10 +612,10 @@ function App() {
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
                 {tables.map((t) => {
                   const c = calc(t), mins = Math.floor((now - t.since) / 60000), rounds = t.rounds.filter((r) => r.length).length;
-                  const sty = t.status === "free" ? "border-[#16A34A]" : t.status === "occupied" ? "border-[#D97706]" : "border-red-600 animate-pulse bg-red-50";
-                  const badge = t.status === "free" ? ["Free", "bg-emerald-100 text-emerald-800"] : t.status === "occupied" ? ["Occupied • Dining", "bg-amber-100 text-amber-800"] : ["Bill Requested", "bg-red-600 text-white"];
+                  const sty = t.status === "free" ? "border-[#16A34A]" : t.status === "occupied" ? "border-[#D97706]" : "border-rose-600 bg-rose-50";
+                  const badge = t.status === "free" ? ["Free", "bg-emerald-100 text-emerald-800"] : t.status === "occupied" ? ["Occupied • Dining", "bg-amber-100 text-amber-800"] : ["Bill Requested", "bg-rose-600 text-white"];
                   return (
-                    <div key={t.n} onClick={() => t.status !== "free" && setSel(t.n)} className={`rounded-2xl border-2 p-4 ${t.status === "free" ? "bg-white" : "cursor-pointer bg-white hover:shadow-md"} ${sty}`}>
+                    <motion.div key={t.n} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -2 }} onClick={() => t.status !== "free" && setSel(t.n)} className={`rounded-2xl border-2 p-4 shadow-card transition-shadow hover:shadow-warm ${t.status === "free" ? "bg-white" : "cursor-pointer bg-white"} ${sty}`}>
                       <div className="flex items-start justify-between gap-1"><p className="text-xl font-black">Table #{pad(t.n)}</p></div>
                       <span className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${badge[1]}`}>{badge[0]}</span>
                       {t.status === "free" ? (
@@ -597,11 +623,11 @@ function App() {
                           <button onClick={(event) => { event.stopPropagation(); deleteTable(t); }} className="mt-3 flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"><Trash2 size={14} />Delete Table</button>
                         </div>
                       ) : t.status === "bill" ? (
-                        <div className="mt-3"><p className="text-sm text-red-700">Total payable</p><p className="text-2xl font-black text-red-700">{R(c.total)}</p><p className="text-xs text-stone-600">{t.guests} guests • {mins} min • {rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
+                        <div className="mt-3"><p className="text-sm text-rose-700">Total payable</p><p className="font-mono text-2xl font-bold text-rose-700 tabular-nums">{R(c.total)}</p><p className="text-xs text-stone-600">{t.guests} guests • {mins} min • {rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
                       ) : (
-                        <div className="mt-3 space-y-0.5 text-sm text-stone-600"><p className="text-2xl font-black text-[#1C1917]">{R(c.sub)}</p><p className="flex items-center gap-1"><Users size={14} />{t.guests} guests</p><p className="flex items-center gap-1"><Timer size={14} />{mins} min</p><p>{rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
+                        <div className="mt-3 space-y-0.5 text-sm text-stone-600"><p className="font-mono text-2xl font-bold text-ink tabular-nums">{R(c.sub)}</p><p className="flex items-center gap-1"><Users size={14} />{t.guests} guests</p><p className="flex items-center gap-1"><Timer size={14} />{mins} min</p><p>{rounds} Round{rounds !== 1 ? "s" : ""}</p></div>
                       )}
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>
@@ -674,6 +700,7 @@ function App() {
             const list = inv.filter((i) => pf === "All" || i.bucket === pf);
             return (
               <section className="space-y-4">
+                <Gstr1ExportCard restaurantSlug={restaurantSlug} />
                 <h2 className="text-xl font-black">Daily Sales &amp; GST Summary</h2>
                 <Card cls="p-5">
                   <p className="mb-3 text-sm font-bold uppercase tracking-wide text-stone-500">Payment mode breakdown</p>
@@ -692,6 +719,7 @@ function App() {
               </section>
             );
           })()}
+          {view === "reports" && <ReportsPanel restaurantSlug={restaurantSlug} />}
           {view === "settings" && (
             <section className="max-w-2xl space-y-4">
               <div>

@@ -1,6 +1,6 @@
 # TableTap – Restaurant & Dhaba QR Management
 
-Next.js 14 (App Router) + Tailwind CSS 3 + lucide-react.
+Next.js 14 (App Router) + Tailwind CSS 3 + lucide-react + Framer Motion.
 
 ## Local MySQL setup
 

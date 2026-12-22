@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { ChefHat, Moon, Sun, Volume2, VolumeX, ChevronDown, ChevronUp, Check, Flame, Clock, Utensils, BellRing, AlertTriangle, CheckCheck, Layers, LogOut, RefreshCw } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import useLiveSync from "../hooks/useLiveSync";
 
 const fmt = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
@@ -18,8 +19,9 @@ function App() {
   const [restaurantName, setRestaurantName] = useState("Kitchen Display");
   const [restaurantSlug, setRestaurantSlug] = useState("");
   const [now, setNow] = useState(Date.now());
-  const [dk, setDk] = useState(false);
+  const [dk, setDk] = useState(true);
   const [sound, setSound] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState("all");
   const [open, setOpen] = useState(true);
   const [served, setServed] = useState(0);
@@ -28,7 +30,17 @@ function App() {
   const ctxRef = useRef(null), tt = useRef(null);
 
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
-  useEffect(() => { document.body.style.background = dk ? "#1C1917" : "#FAFAF9"; }, [dk]);
+  useEffect(() => {
+    const saved = window.localStorage.getItem("tabletap-kds-theme");
+    if (saved === "light" || saved === "dark") setDk(saved === "dark");
+  }, []);
+  useEffect(() => {
+    window.localStorage.setItem("tabletap-kds-theme", dk ? "dark" : "light");
+  }, [dk]);
+  useEffect(() => {
+    document.body.style.background = dk ? "#120B10" : "#F2ECF0";
+    return () => { document.body.style.background = ""; };
+  }, [dk]);
   useEffect(() => {
     let active = true;
     fetch("/api/auth/me", { cache: "no-store" })
@@ -78,6 +90,11 @@ function App() {
     (syncError) => setError(syncError.message),
     { intervalMs: 4000 },
   );
+  const refreshNow = () => {
+    setRefreshing(true);
+    refreshTickets();
+    window.setTimeout(() => setRefreshing(false), 700);
+  };
   const logout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
@@ -157,8 +174,8 @@ function App() {
   const avg = tickets.length ? Math.round(tickets.reduce((a, t) => a + el(t), 0) / tickets.length) : 0;
   const shown = tickets.filter((t) => tab === "all" || t.status === tab).sort((a, b) => a.createdAt - b.createdAt);
   const C = dk
-    ? { page: "text-stone-50", card: "bg-[#292524] border-stone-700", sub: "text-stone-400", panel: "bg-[#292524] border-stone-700", pill: "bg-[#292524] border-stone-700", tab: "bg-[#292524] text-stone-300 border-stone-700", note: "bg-amber-400/15 border-amber-400 text-amber-200", row: "hover:bg-stone-700/50", head: "bg-[#1C1917]/95 border-stone-700", ok: "bg-stone-700 text-stone-50" }
-    : { page: "text-[#1C1917]", card: "bg-white border-stone-200", sub: "text-stone-500", panel: "bg-white border-stone-200", pill: "bg-white border-stone-200", tab: "bg-white text-stone-600 border-stone-200", note: "bg-amber-50 border-amber-500 text-amber-900", row: "hover:bg-stone-100", head: "bg-[#FAFAF9]/95 border-stone-200", ok: "bg-stone-100 text-[#1C1917]" };
+    ? { page: "text-[#FAF4F8]", card: "bg-[#1F141C] border-[#34232F]", sub: "text-[#B8A5B2]", panel: "bg-[#1F141C] border-[#34232F]", pill: "bg-[#1F141C] border-[#34232F]", tab: "bg-[#1F141C] text-[#FAF4F8] border-[#34232F]", note: "bg-amber-400/10 border-amber-400 text-amber-200", row: "hover:bg-white/[.04]", head: "bg-[#120B10]/95 border-[#34232F]", ok: "bg-[#34232F] text-[#FAF4F8]" }
+    : { page: "text-[#1F131B]", card: "bg-white border-[#DFCFD9] shadow-sm", sub: "text-[#63545E]", panel: "bg-[#F8F3F7] border-[#DFCFD9]", pill: "bg-white border-[#DFCFD9]", tab: "bg-white text-[#63545E] border-[#DFCFD9]", note: "bg-amber-50 border-amber-500 text-amber-900", row: "hover:bg-[#F8F3F7]", head: "bg-[#F2ECF0]/95 border-[#DFCFD9]", ok: "bg-[#F8F3F7] text-[#1F131B]" };
 
   const Pill = ({ icon, label, val, color }) => (
     <div className={`flex items-center gap-3 rounded-2xl border px-4 py-2 ${C.pill}`}>
@@ -168,14 +185,14 @@ function App() {
   );
 
   return (
-    <div className={`min-h-screen ${C.page}`}>
+    <div className={`min-h-screen ${dk ? "bg-[#120B10]" : "bg-[#F2ECF0]"} ${C.page}`}>
       <header className={`sticky top-0 z-30 backdrop-blur border-b px-4 py-3 space-y-3 ${C.head}`}>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="flex items-center gap-2 bg-[#EA580C] text-white font-black rounded-xl px-3.5 py-2 text-lg"><ChefHat size={22} /> TableTap KDS</span>
+          <span className="flex items-center gap-2 bg-saffron text-white font-extrabold rounded-xl px-3.5 py-2 text-lg"><ChefHat size={22} /> TableTap KDS</span>
           <div><p className="text-xl font-black leading-tight">{restaurantName}</p>
-            <p className="flex items-center gap-2 text-sm font-semibold text-emerald-600"><span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-600" /></span>Live • Auto-refreshing</p></div>
-          <button onClick={() => setDk(!dk)} aria-pressed={dk} className={`ml-auto flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${dk ? "bg-amber-400 text-stone-900 border-amber-400" : C.tab}`}>{dk ? <Sun size={20} /> : <Moon size={20} />} Kitchen Dark Mode: {dk ? "ON" : "OFF"}</button>
-          <button onClick={refreshTickets} className={`flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${C.tab}`}><RefreshCw size={18} />Refresh</button>
+            <p className="flex items-center gap-2 text-sm font-semibold text-emerald-400"><span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" /></span>LIVE • Auto-refreshing</p></div>
+          <button onClick={() => setDk(!dk)} aria-pressed={dk} className={`ml-auto flex items-center gap-2 rounded-xl border px-4 py-3 font-bold ${dk ? "border-[#292524] bg-[#171412] text-stone-300" : "border-stone-300 bg-white text-stone-700"}`}>{dk ? <Sun size={20} /> : <Moon size={20} />} {dk ? "Light mode" : "Dark mode"}</button>
+          <button onClick={refreshNow} className={`flex items-center gap-2 rounded-xl border px-4 py-3 font-bold ${C.tab}`}><RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />Refresh</button>
           <button onClick={logout} className={`flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${C.tab}`}><LogOut size={18} />Logout</button>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -187,8 +204,9 @@ function App() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {TABS.map(([k, l]) => (
-            <button key={k} onClick={() => setTab(k)} className={`rounded-xl border-2 px-5 py-3 text-lg font-extrabold ${tab === k ? "bg-[#EA580C] border-[#EA580C] text-white" : C.tab}`}>
-              {l} <span className="opacity-75 tabular-nums">{k === "all" ? tickets.length : cnt(k)}</span></button>
+            <button key={k} onClick={() => setTab(k)} className={`relative rounded-xl border px-4 py-2.5 text-sm font-extrabold sm:px-5 sm:py-3 sm:text-base ${tab === k ? "text-white" : C.tab}`}>
+              {tab === k && <motion.span layoutId="kds-filter" className="absolute inset-0 rounded-xl bg-saffron" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+              <span className="relative">{l} <span className="opacity-75 tabular-nums">{k === "all" ? tickets.length : cnt(k)}</span></span></button>
           ))}
           <div className="ml-auto flex flex-wrap gap-2">
             <button onClick={toggleSound} aria-pressed={sound} className={`flex items-center gap-2 rounded-xl border-2 px-4 py-3 font-bold ${sound ? "border-emerald-600 text-emerald-600" : C.tab}`}>{sound ? <Volume2 size={20} /> : <VolumeX size={20} />} Sound Alert: {sound ? "ON" : "OFF"}</button>
@@ -216,14 +234,16 @@ function App() {
 
       <main className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {shown.length === 0 && <p className={`col-span-full py-20 text-center text-2xl font-bold ${C.sub}`}>No tickets in this view.</p>}
+        <AnimatePresence mode="popLayout">
         {shown.map((t) => {
           const s = el(t);
-          const lv = t.status === "ready" ? "ready" : s > 1080 ? "late" : s >= 600 ? "warn" : "ok";
+          const lv = t.status === "ready" ? "ready" : s > 900 ? "late" : s >= 600 ? "warn" : "ok";
           const head = { ready: "bg-emerald-600 text-white", late: "bg-[#DC2626] text-white", warn: "bg-[#EA580C] text-white", ok: C.ok }[lv];
           const timer = { ready: "bg-white/25", late: "bg-white/25", warn: "bg-white/25", ok: "bg-emerald-600 text-white" }[lv];
+          const accent = t.status === "ready" ? "border-t-[#059669]" : lv === "late" ? "border-t-[#E11D48]" : t.status === "preparing" ? "border-t-[#6B214F]" : "border-t-[#D97706]";
           const fresh = false;
           return (
-            <article key={t.id} className={`flex flex-col overflow-hidden rounded-3xl border-2 shadow-sm ${C.card} ${fresh ? "fresh" : ""} ${lv === "late" ? "border-[#DC2626]" : ""}`}>
+            <motion.article key={t.id} layout initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ duration: 0.22 }} className={`flex flex-col overflow-hidden rounded-3xl border border-t-4 shadow-card ${C.card} ${accent} ${fresh ? "fresh" : ""} ${lv === "late" ? "border-[#FB7185]" : ""}`}>
               <div className={`flex items-center justify-between gap-2 px-4 py-3 ${head}`}>
                 <div>
                   <p className="text-3xl font-black leading-none">Table #{String(t.table).padStart(2, "0")}</p>
@@ -254,9 +274,10 @@ function App() {
                 {t.status === "preparing" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl bg-[#16A34A] text-xl font-black text-white active:scale-[.98]">Mark Ready for Waiter</button>}
                 {t.status === "ready" && <button onClick={() => advance(t)} className="min-h-[68px] w-full rounded-2xl border-[3px] border-emerald-600 text-xl font-black text-emerald-600 active:scale-[.98]">Served / Clear Ticket</button>}
               </div>
-            </article>
+            </motion.article>
           );
         })}
+        </AnimatePresence>
       </main>
 
       {toast && (
