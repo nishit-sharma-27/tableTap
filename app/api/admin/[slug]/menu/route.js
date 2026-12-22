@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../../../../lib/prisma";
 import { requireRestaurantAccess } from "../../../../../lib/auth";
 import { toPlainNumbers } from "../../../../../lib/billing";
+import { todayIstDateValue } from "../../../../../lib/stock";
 import { errorResponse, internalError } from "../../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -17,6 +18,8 @@ const schema = z.object({
   price_full: z.number().positive().max(100000),
   price_half: z.number().positive().max(100000).nullable().optional(),
   is_available: z.boolean().default(true),
+  daily_stock_limit: z.number().int().min(1).max(100000).nullable().optional(),
+  daily_stock_remaining: z.number().int().min(0).max(100000).nullable().optional(),
 }).strict().superRefine((item, context) => {
   if (item.has_half_portion && !(item.price_half > 0)) {
     context.addIssue({ code: "custom", path: ["price_half"], message: "A positive half-portion price is required." });
@@ -42,6 +45,10 @@ export async function POST(request, { params }) {
     const auth = await requireRestaurantAccess(request, restaurant.id, ["owner"]);
     if (auth.response) return auth.response;
 
+    const stockLimit = body.daily_stock_limit ?? null;
+    const stockRemaining = stockLimit === null
+      ? null
+      : Math.min(stockLimit, Math.max(0, body.daily_stock_remaining ?? stockLimit));
     const menuItem = await prisma.menu_items.create({
       data: {
         id: randomUUID(),
@@ -54,7 +61,10 @@ export async function POST(request, { params }) {
         has_half_portion: body.has_half_portion,
         price_full: body.price_full,
         price_half: body.has_half_portion ? body.price_half : null,
-        is_available: body.is_available,
+        is_available: stockLimit !== null && stockRemaining === 0 ? false : body.is_available,
+        daily_stock_limit: stockLimit,
+        daily_stock_remaining: stockRemaining,
+        stock_reset_at: stockLimit === null ? null : todayIstDateValue(),
       },
     });
     return Response.json({ menuItem: toPlainNumbers(menuItem) }, { status: 201 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { ChefHat, Moon, Sun, Volume2, VolumeX, ChevronDown, ChevronUp, Check, Flame, Clock, Utensils, BellRing, AlertTriangle, CheckCheck, Layers, LogOut, RefreshCw } from "lucide-react";
+import { ChefHat, Moon, Sun, Volume2, VolumeX, ChevronDown, ChevronUp, Check, Flame, Clock, Utensils, BellRing, AlertTriangle, CheckCheck, Layers, LogOut, RefreshCw, ShoppingBag, Car } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import useLiveSync from "../hooks/useLiveSync";
 
@@ -25,6 +25,7 @@ function App() {
   const [audioState, setAudioState] = useState("suspended");
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [open, setOpen] = useState(true);
   const [served, setServed] = useState(0);
   const [toast, setToast] = useState(null);
@@ -203,6 +204,9 @@ function App() {
     setTickets(incomingRounds.map((round) => ({
       id: round.id,
       table: round.tables?.table_number || "?",
+      orderType: round.table_sessions?.order_type || "dine_in",
+      tokenNo: round.table_sessions?.token_no || null,
+      vehicleNo: round.table_sessions?.vehicle_no || null,
       round: round.round_number,
       oid: round.id.slice(0, 8).toUpperCase(),
       status: round.status,
@@ -304,7 +308,9 @@ function App() {
   const el = (t) => Math.max(0, Math.floor(((t.readyAt || now) - t.createdAt) / 1000));
   const cnt = (s) => tickets.filter((t) => t.status === s).length;
   const avg = tickets.length ? Math.round(tickets.reduce((a, t) => a + el(t), 0) / tickets.length) : 0;
-  const shown = tickets.filter((t) => tab === "all" || t.status === tab).sort((a, b) => a.createdAt - b.createdAt);
+  const shown = tickets
+    .filter((t) => (tab === "all" || t.status === tab) && (typeFilter === "all" || t.orderType === typeFilter))
+    .sort((a, b) => a.createdAt - b.createdAt);
   const C = dk
     ? { page: "text-[#FAF4F8]", card: "bg-[#1F141C] border-[#34232F]", sub: "text-[#B8A5B2]", panel: "bg-[#1F141C] border-[#34232F]", pill: "bg-[#1F141C] border-[#34232F]", tab: "bg-[#1F141C] text-[#FAF4F8] border-[#34232F]", note: "bg-amber-400/10 border-amber-400 text-amber-200", row: "hover:bg-white/[.04]", head: "bg-[#120B10]/95 border-[#34232F]", ok: "bg-[#34232F] text-[#FAF4F8]" }
     : { page: "text-[#1F131B]", card: "bg-white border-[#DFCFD9] shadow-sm", sub: "text-[#63545E]", panel: "bg-[#F8F3F7] border-[#DFCFD9]", pill: "bg-white border-[#DFCFD9]", tab: "bg-white text-[#63545E] border-[#DFCFD9]", note: "bg-amber-50 border-amber-500 text-amber-900", row: "hover:bg-[#F8F3F7]", head: "bg-[#F2ECF0]/95 border-[#DFCFD9]", ok: "bg-[#F8F3F7] text-[#1F131B]" };
@@ -340,6 +346,28 @@ function App() {
               {tab === k && <motion.span layoutId="kds-filter" className="absolute inset-0 rounded-xl bg-saffron" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <span className="relative">{l} <span className="opacity-75 tabular-nums">{k === "all" ? tickets.length : cnt(k)}</span></span></button>
           ))}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ["all", "All Types"],
+              ["dine_in", "Dine-In"],
+              ["takeaway", "Parcel"],
+              ["car_dine_in", "Car"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTypeFilter(key)}
+                aria-pressed={typeFilter === key}
+                className={`min-h-[40px] rounded-xl border px-3 text-xs font-extrabold transition ${
+                  typeFilter === key
+                    ? "border-[#6B214F] bg-[#6B214F] text-white"
+                    : C.tab
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {sound && audioState === "suspended" && (
               <button
@@ -396,8 +424,27 @@ function App() {
           return (
             <motion.article key={t.id} layout initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ duration: 0.22 }} className={`flex flex-col overflow-hidden rounded-3xl border border-t-4 shadow-card ${C.card} ${accent} ${fresh ? "fresh" : ""} ${lv === "late" ? "border-[#FB7185]" : ""}`}>
               <div className={`flex items-center justify-between gap-2 px-4 py-3 ${head}`}>
-                <div>
-                  <p className="text-3xl font-black leading-none">Table #{String(t.table).padStart(2, "0")}</p>
+                <div className="min-w-0">
+                  {t.orderType === "takeaway" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#4D7C0F] px-2.5 py-1 text-lg font-black leading-none text-white shadow-sm">
+                      <ShoppingBag size={16} />
+                      PARCEL • {t.tokenNo || "—"}
+                    </span>
+                  ) : t.orderType === "car_dine_in" ? (
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B214F] px-2.5 py-1 text-lg font-black leading-none text-white shadow-sm">
+                        <Car size={16} />
+                        CAR • {t.tokenNo || "—"}
+                      </span>
+                      {t.vehicleNo && (
+                        <p className="font-mono text-sm font-black tracking-wide">
+                          {t.vehicleNo}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-3xl font-black leading-none">Table #{String(t.table).padStart(2, "0")}</p>
+                  )}
                   <p className="mt-1 text-sm font-bold opacity-90">{t.oid} • {t.round > 1 ? "Add-On Round " + t.round : "Round 1"}</p>
                 </div>
                 <div className="text-right">
@@ -434,7 +481,13 @@ function App() {
       {toast && (
         <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4">
           <div className="flex items-center gap-4 rounded-2xl bg-[#1C1917] px-5 py-3 text-white shadow-2xl border border-stone-600 pop">
-            <span className="font-bold">Table #{String(toast.table).padStart(2, "0")} served &amp; cleared</span>
+            <span className="font-bold">
+              {toast.orderType === "takeaway"
+                ? `Parcel ${toast.tokenNo || ""}`
+                : toast.orderType === "car_dine_in"
+                  ? `Car ${toast.tokenNo || ""}`
+                  : `Table #${String(toast.table).padStart(2, "0")}`} served &amp; cleared
+            </span>
           </div>
         </div>
       )}

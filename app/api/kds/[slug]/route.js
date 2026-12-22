@@ -22,6 +22,15 @@ export async function GET(request, { params }) {
       orderBy: { created_at: "asc" },
       include: {
         tables: { select: { id: true, table_number: true, display_name: true } },
+        table_sessions: {
+          select: {
+            id: true,
+            order_type: true,
+            token_no: true,
+            vehicle_no: true,
+            guest_name: true,
+          },
+        },
         order_items: { orderBy: { created_at: "asc" } },
       },
     });

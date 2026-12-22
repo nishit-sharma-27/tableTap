@@ -73,15 +73,13 @@ function App() {
     setRestaurantSlug(slug);
   }, []);
 
-  useEffect(() => {
-    if (!restaurantSlug) return;
-    let active = true;
-    fetch(`/api/menu/${encodeURIComponent(restaurantSlug)}`, { cache: "no-store" })
+  const loadMenu = useCallback((slug) => {
+    if (!slug) return Promise.resolve();
+    return fetch(`/api/menu/${encodeURIComponent(slug)}`, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load the menu.");
         const items = data.menuItems;
-        if (!active) return;
         setMenu(items.map((item) => ({
           id: item.id,
           name: item.name,
@@ -92,6 +90,8 @@ function App() {
           full: Number(item.price_full),
           desc: item.description || "",
           sold: !item.is_available,
+          stockLimit: item.daily_stock_limit ?? null,
+          stockRemaining: item.daily_stock_remaining ?? null,
         })));
         setCategories(["All", ...new Set(items.map((item) => item.category))]);
         setRestaurantName(data.restaurant.name);
@@ -100,9 +100,13 @@ function App() {
         setGstRate(Number(data.restaurant.gst_rate) || 5);
         setMenuLoading(false);
       })
-      .catch((error) => { if (active) { setPageError(error.message); setMenuLoading(false); } });
-    return () => { active = false; };
-  }, [restaurantSlug]);
+      .catch((error) => { setPageError(error.message); setMenuLoading(false); });
+  }, []);
+
+  useEffect(() => {
+    if (!restaurantSlug) return;
+    void loadMenu(restaurantSlug);
+  }, [restaurantSlug, loadMenu]);
 
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
@@ -208,7 +212,18 @@ function App() {
   const locked = sessionClosed || sessionStatus === "paid" || (pay && pay.mode === "paid");
   const billRequested = sessionStatus === "bill_requested";
   const key = (id, p) => id + "|" + (p || "-");
-  const add = (d, p, delta) => { if (locked) return; setCart((c) => { const k = key(d.id, p), n = { ...c }; const v = (n[k] || 0) + delta; if (v <= 0) delete n[k]; else n[k] = v; return n; }); };
+  const totalInCartForDish = (dishId) =>
+    Object.entries(cart).reduce((sum, [k, q]) => (k.startsWith(`${dishId}|`) ? sum + q : sum), 0);
+  const add = (d, p, delta) => {
+    if (locked) return;
+    if (delta > 0 && d.stockLimit !== null && d.stockRemaining !== null) {
+      if (totalInCartForDish(d.id) + delta > d.stockRemaining) {
+        setToast(`Only ${d.stockRemaining} left for ${d.name}`);
+        return;
+      }
+    }
+    setCart((c) => { const k = key(d.id, p), n = { ...c }; const v = (n[k] || 0) + delta; if (v <= 0) delete n[k]; else n[k] = v; return n; });
+  };
   const lines = Object.entries(cart).flatMap(([k, q]) => {
     const [id, portion] = k.split("|");
     const item = menu.find((entry) => entry.id === id);
@@ -255,11 +270,15 @@ function App() {
           handleSessionClosed(result.error);
           return;
         }
+        if (response.status === 409) {
+          void loadMenu(restaurantSlug);
+        }
         throw new Error(result.error || "Could not send this order.");
       }
       setCart({});
       setNote("");
       setDrawer(false);
+      void loadMenu(restaurantSlug);
       setToast(`Round ${result.round.round_number} sent to the kitchen!`);
     } catch (error) {
       setPageError(error.message);
@@ -491,7 +510,7 @@ function App() {
             const other = hp ? cart[key(d.id, p === "Half" ? "Full" : "Half")] || 0 : 0;
             return (
               <motion.article key={d.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, delay: Math.min(index * 0.035, 0.24) }} whileHover={{ y: -2 }} className={`rounded-2xl border border-[#EAE4DA] bg-white p-4 shadow-card/50 ${d.sold ? "opacity-55 grayscale-[.15]" : ""}`}>
-                <div className="flex items-center gap-2"><VegMark veg={d.veg} /><p className="font-extrabold">{d.name}</p>{d.best && <span className="flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800"><Sparkles size={10} />Bestseller</span>}</div>
+                <div className="flex flex-wrap items-center gap-2"><VegMark veg={d.veg} /><p className="font-extrabold">{d.name}</p>{d.best && <span className="flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800"><Sparkles size={10} />Bestseller</span>}{!d.sold && d.stockLimit !== null && d.stockRemaining >= 1 && d.stockRemaining <= 5 && <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">Only {d.stockRemaining} left</span>}</div>
                 <p className="mt-1 text-xs text-stone-500">{d.desc}</p>
                 <div className="mt-3 flex items-center gap-3">
                   {hp && <div className="flex rounded-full bg-stone-100 p-0.5">{["Half", "Full"].map((x) => <button key={x} disabled={d.sold} onClick={() => setPor({ ...por, [d.id]: x })} className={`relative rounded-full px-3 py-1 text-xs font-bold ${p === x ? "text-saffron" : "text-stone-500"}`}>{p === x && <motion.span layoutId={`portion-${d.id}`} className="absolute inset-0 rounded-full bg-white shadow-sm" />}<span className="relative">{x}</span></button>)}</div>}
@@ -500,7 +519,7 @@ function App() {
                     {d.sold ? <button disabled className="rounded-xl bg-stone-200 px-4 py-2 text-sm font-bold text-stone-500">Sold Out</button>
                       : <AnimatePresence mode="wait" initial={false}>{qty === 0
                         ? <motion.button key="add" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} disabled={locked} onClick={() => add(d, p, 1)} className="flex items-center gap-1 rounded-xl bg-saffron px-4 py-2 text-sm font-extrabold text-white shadow-sm disabled:opacity-40"><Plus size={16} />ADD</motion.button>
-                        : <motion.div key="quantity" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} className="flex items-center gap-2 rounded-xl bg-saffron px-1 py-1 text-white"><button aria-label="Remove one" onClick={() => add(d, p, -1)} className="p-1.5"><Minus size={15} /></button><span className="w-4 text-center font-mono font-bold">{qty}</span><button aria-label="Add one" onClick={() => add(d, p, 1)} className="p-1.5"><Plus size={15} /></button></motion.div>}</AnimatePresence>}
+                        : <motion.div key="quantity" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} className="flex items-center gap-2 rounded-xl bg-saffron px-1 py-1 text-white"><button aria-label="Remove one" onClick={() => add(d, p, -1)} className="p-1.5"><Minus size={15} /></button><span className="w-4 text-center font-mono font-bold">{qty}</span><button aria-label="Add one" disabled={d.stockLimit !== null && d.stockRemaining !== null && totalInCartForDish(d.id) >= d.stockRemaining} onClick={() => add(d, p, 1)} className="p-1.5 disabled:opacity-40"><Plus size={15} /></button></motion.div>}</AnimatePresence>}
                   </div>
                 </div>
                 {other > 0 && <p className="mt-2 text-xs font-semibold text-[#16A34A]">Also in cart: {other} × {p === "Half" ? "Full" : "Half"}</p>}

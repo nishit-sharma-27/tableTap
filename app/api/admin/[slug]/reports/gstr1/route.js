@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "../../../../../../lib/prisma";
 import { getSessionFromRequest } from "../../../../../../lib/auth";
 import { decimalToNumber } from "../../../../../../lib/billing";
+import { getOrderMeta } from "../../../../../../lib/order-labels";
 import { errorResponse, internalError } from "../../../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -282,8 +283,15 @@ function buildRule46(restaurant, fyInvoices) {
 function buildInvoiceRows(invoices, restaurantGstin, financialYear, ruleStatusByInvoiceId) {
   return invoices.map((invoice) => {
     const amounts = invoiceAmounts(invoice);
-    const tableNo = invoice.table_sessions
+    const rawTableNo = invoice.table_sessions
       ?.tables_table_sessions_table_idTotables?.table_number || "";
+    const meta = getOrderMeta({
+      orderType: invoice.table_sessions?.order_type,
+      tokenNo: invoice.table_sessions?.token_no,
+      vehicleNo: invoice.table_sessions?.vehicle_no,
+      tableNumber: rawTableNo,
+    });
+    const tableNo = meta.orderType === "dine_in" ? rawTableNo : meta.csvLabel;
     return {
       id: invoice.id,
       invoiceNumber: invoice.invoice_number,
@@ -450,6 +458,9 @@ export async function GET(request, { params }) {
         created_at: true,
         table_sessions: {
           select: {
+            order_type: true,
+            token_no: true,
+            vehicle_no: true,
             tables_table_sessions_table_idTotables: {
               select: { table_number: true },
             },

@@ -85,10 +85,17 @@ export default function ThermalReceiptPrint({
           <span>Date:</span>
           <span className="text-right">{data.dateIst}</span>
         </div>
-        <div className="flex justify-between gap-2">
-          <span>Table:</span>
-          <span className="font-semibold">{data.tableLabel}</span>
-        </div>
+        {data.orderType === "dine_in" ? (
+          <div className="flex justify-between gap-2">
+            <span>Table:</span>
+            <span className="font-semibold">{data.tableLabel}</span>
+          </div>
+        ) : (
+          <div className="flex justify-between gap-2">
+            <span>Order:</span>
+            <span className="text-right font-semibold">{data.receiptOrderLabel}</span>
+          </div>
+        )}
         {data.guestName && (
           <div className="flex justify-between gap-2">
             <span>Guest:</span>

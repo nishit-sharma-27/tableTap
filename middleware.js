@@ -1,12 +1,25 @@
 import { NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "./lib/session-token";
+import { defaultPathForRole } from "./lib/auth-redirect";
 
 const ADMIN_ROLES = ["owner", "super_admin"];
 const KDS_ROLES = ["owner", "kitchen", "waiter", "super_admin"];
+const WAITER_ROLES = ["owner", "waiter", "super_admin"];
 
 function isAllowed(pathname, role) {
-  if (pathname.startsWith("/api/admin/") || pathname === "/admin" || pathname.startsWith("/admin/")) {
+  if (
+    pathname.startsWith("/api/admin/") ||
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/")
+  ) {
     return ADMIN_ROLES.includes(role);
+  }
+  if (
+    pathname.startsWith("/api/waiter/") ||
+    pathname === "/waiter" ||
+    pathname.startsWith("/waiter/")
+  ) {
+    return WAITER_ROLES.includes(role);
   }
   return KDS_ROLES.includes(role);
 }
@@ -20,7 +33,12 @@ export async function middleware(request) {
     session = await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   } catch (error) {
     console.error(error);
-    if (isApi) return Response.json({ error: "Session authentication is not configured correctly." }, { status: 500 });
+    if (isApi) {
+      return Response.json(
+        { error: "Session authentication is not configured correctly." },
+        { status: 500 },
+      );
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -32,12 +50,14 @@ export async function middleware(request) {
   }
 
   if (!isAllowed(pathname, session.role)) {
-    if (isApi) return Response.json({ error: "You do not have permission to access this resource." }, { status: 403 });
-    if (
-      ["kitchen", "waiter"].includes(session.role) &&
-      (pathname === "/admin" || pathname.startsWith("/admin/"))
-    ) {
-      return NextResponse.redirect(new URL("/kds", request.url));
+    if (isApi) {
+      return Response.json(
+        { error: "You do not have permission to access this resource." },
+        { status: 403 },
+      );
+    }
+    if (session.role === "kitchen" || session.role === "waiter") {
+      return NextResponse.redirect(new URL(defaultPathForRole(session.role), request.url));
     }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("error", "forbidden");
@@ -48,5 +68,12 @@ export async function middleware(request) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/kds/:path*", "/api/admin/:path*", "/api/kds/:path*"],
+  matcher: [
+    "/admin/:path*",
+    "/kds/:path*",
+    "/waiter/:path*",
+    "/api/admin/:path*",
+    "/api/kds/:path*",
+    "/api/waiter/:path*",
+  ],
 };

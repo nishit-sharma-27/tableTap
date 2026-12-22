@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../../lib/prisma";
 import { decimalToNumber, toPlainNumbers } from "../../../lib/billing";
 import { requireRestaurantAccess } from "../../../lib/auth";
+import { decrementStockInTx } from "../../../lib/stock";
 import { errorResponse, internalError } from "../../../lib/api";
 
 export const runtime = "nodejs";
@@ -111,6 +112,8 @@ export async function POST(request) {
           is_plated: false,
         });
       }
+
+      await decrementStockInTx(tx, session.restaurant_id, body.items);
 
       const latestRound = await tx.order_rounds.findFirst({
         where: { session_id: session.id },

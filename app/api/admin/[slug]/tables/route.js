@@ -1,7 +1,9 @@
 import { prisma } from "../../../../../lib/prisma";
 import { calculateBill, toPlainNumbers } from "../../../../../lib/billing";
 import { requireRestaurantAccess } from "../../../../../lib/auth";
+import { resetStaleStockForRestaurant } from "../../../../../lib/stock";
 import { conditionalJson, errorResponse, internalError } from "../../../../../lib/api";
+import { SYSTEM_COUNTER_TABLE_NUMBER } from "../../../../../lib/order-labels";
 
 export const runtime = "nodejs";
 
@@ -16,11 +18,16 @@ export async function GET(request, { params }) {
     const auth = await requireRestaurantAccess(request, restaurant.id, ["owner"]);
     if (auth.response) return auth.response;
 
+    await resetStaleStockForRestaurant(prisma, restaurant.id);
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const [tables, paidInvoices, totalOrders, menuItems, invoices] = await Promise.all([
+    const [tables, quickSessions, paidInvoices, totalOrders, menuItems, invoices] = await Promise.all([
       prisma.tables.findMany({
-        where: { restaurant_id: restaurant.id },
+        where: {
+          restaurant_id: restaurant.id,
+          table_number: { not: SYSTEM_COUNTER_TABLE_NUMBER },
+        },
         orderBy: { table_number: "asc" },
         include: {
           table_sessions_tables_active_session_idTotable_sessions: {
@@ -30,6 +37,20 @@ export async function GET(request, { params }) {
                 include: { order_items: true },
               },
             },
+          },
+        },
+      }),
+      prisma.table_sessions.findMany({
+        where: {
+          restaurant_id: restaurant.id,
+          order_type: { in: ["takeaway", "car_dine_in"] },
+          status: { in: ["active", "bill_requested"] },
+        },
+        orderBy: { started_at: "asc" },
+        include: {
+          order_rounds: {
+            orderBy: { round_number: "asc" },
+            include: { order_items: true },
           },
         },
       }),
@@ -74,7 +95,34 @@ export async function GET(request, { params }) {
       const bill = calculateBill(rounds, restaurant);
       return {
         ...table,
-        session: session ? { id: session.id, guestName: session.guest_name, startedAt: session.started_at } : null,
+        session: session
+          ? {
+            id: session.id,
+            guestName: session.guest_name,
+            startedAt: session.started_at,
+            orderType: session.order_type || "dine_in",
+            tokenNo: session.token_no || null,
+            vehicleNo: session.vehicle_no || null,
+          }
+          : null,
+        rounds,
+        roundCount: rounds.length,
+        runningBill: bill,
+      };
+    });
+    const quickOrders = quickSessions.map((session) => {
+      const rounds = session.order_rounds || [];
+      const bill = calculateBill(rounds, restaurant);
+      return {
+        id: session.id,
+        sessionId: session.id,
+        order_type: session.order_type,
+        token_no: session.token_no,
+        vehicle_no: session.vehicle_no,
+        guestName: session.guest_name,
+        guestPhone: session.guest_phone,
+        status: session.status,
+        startedAt: session.started_at,
         rounds,
         roundCount: rounds.length,
         runningBill: bill,
@@ -87,15 +135,22 @@ export async function GET(request, { params }) {
     const pendingBills = tableData.reduce(
       (total, table) => total + (table.status === "bill_requested" ? table.runningBill.grandTotal : 0),
       0,
+    ) + quickOrders.reduce(
+      (total, order) => total + (order.status === "bill_requested" ? order.runningBill.grandTotal : 0),
+      0,
     );
 
     return conditionalJson(request, {
       restaurant: toPlainNumbers(restaurant),
       tables: toPlainNumbers(tableData),
+      quickOrders: toPlainNumbers(quickOrders),
       menuItems: toPlainNumbers(menuItems),
       invoices: toPlainNumbers(invoices.map((invoice) => ({
         ...invoice,
         table_number: invoice.table_sessions.tables_table_sessions_table_idTotables.table_number,
+        order_type: invoice.table_sessions.order_type || "dine_in",
+        token_no: invoice.table_sessions.token_no || null,
+        vehicle_no: invoice.table_sessions.vehicle_no || null,
       }))),
       dailyInvoices: toPlainNumbers(paidInvoices),
       kpis: {

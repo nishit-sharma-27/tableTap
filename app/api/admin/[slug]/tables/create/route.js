@@ -41,7 +41,7 @@ export async function POST(request, { params }) {
       if (!restaurant) throw Object.assign(new Error("Restaurant not found."), { status: 404 });
 
       const existing = await tx.tables.findMany({
-        where: { restaurant_id: restaurant.id },
+        where: { restaurant_id: restaurant.id, table_number: { not: "COUNTER" } },
         select: { table_number: true },
       });
       if (existing.length >= restaurant.max_tables) {

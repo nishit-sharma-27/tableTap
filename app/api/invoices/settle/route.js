@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../../../lib/prisma";
 import { calculateBill, toPlainNumbers } from "../../../../lib/billing";
 import { requireRestaurantAccess } from "../../../../lib/auth";
+import { logAuditEvent } from "../../../../lib/audit";
 import { errorResponse, internalError } from "../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -11,6 +12,7 @@ const schema = z.object({
   sessionId: z.string().min(1).max(36),
   paymentMethod: z.enum(["cash", "counter_upi", "upi_online", "card"]),
   discountAmount: z.number().min(0).default(0),
+  discountReason: z.string().trim().max(500).optional(),
 });
 
 export async function POST(request) {
@@ -30,6 +32,7 @@ export async function POST(request) {
       return errorResponse("An online payment is still pending for this bill. Complete it before recording a counter payment.", 409);
     }
 
+    let actorUserId = null;
     if (body.discountAmount > 0 || ["cash", "counter_upi", "card"].includes(body.paymentMethod)) {
       const session = await prisma.table_sessions.findUnique({
         where: { id: body.sessionId },
@@ -38,6 +41,7 @@ export async function POST(request) {
       if (!session) return errorResponse("An active table session is required.", 409);
       const auth = await requireRestaurantAccess(request, session.restaurant_id, ["owner"]);
       if (auth.response) return auth.response;
+      actorUserId = auth.session?.userId || null;
     }
 
     const invoice = await prisma.$transaction(async (tx) => {
@@ -98,19 +102,42 @@ export async function POST(request) {
           paid_at: now,
         },
       });
+      if (settledBill.discountAmount > 0) {
+        const afterDiscount = Number((settledBill.subtotal - settledBill.discountAmount).toFixed(2));
+        await logAuditEvent({
+          tx,
+          restaurantId: session.restaurant_id,
+          userId: actorUserId,
+          entityType: "invoice",
+          entityId: created.id,
+          action: "apply_discount",
+          reason: body.discountReason?.trim()
+            ? `${body.discountReason.trim()} (Invoice ${invoiceNumber})`
+            : `Manual discount applied at settlement (Invoice ${invoiceNumber})`,
+          amountBefore: settledBill.subtotal,
+          amountAfter: afterDiscount,
+        });
+      }
       await tx.table_sessions.update({
         where: { id: session.id },
         data: { status: "paid", closed_at: now },
       });
-      await tx.tables.update({
-        where: { id: session.table_id },
-        data: {
-          status: "free",
-          active_session_id: null,
-          current_pin: String(randomInt(0, 10000)).padStart(4, "0"),
-        },
-      });
-      return created;
+      if ((session.order_type || "dine_in") === "dine_in") {
+        await tx.tables.update({
+          where: { id: session.table_id },
+          data: {
+            status: "free",
+            active_session_id: null,
+            current_pin: String(randomInt(0, 10000)).padStart(4, "0"),
+          },
+        });
+      }
+      return {
+        ...created,
+        order_type: session.order_type || "dine_in",
+        token_no: session.token_no || null,
+        vehicle_no: session.vehicle_no || null,
+      };
     });
 
     return Response.json({ invoice: toPlainNumbers(invoice) }, { status: 201 });

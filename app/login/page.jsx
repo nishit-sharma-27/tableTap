@@ -14,6 +14,7 @@ function LoginFormContent() {
   const errorParam = searchParams.get("error") || "";
   const nextPathname = nextParam.trim().split(/[?#]/)[0];
   const isKdsIntent = nextPathname === "/kds" || nextPathname.startsWith("/kds/");
+  const isWaiterIntent = nextPathname === "/waiter" || nextPathname.startsWith("/waiter/");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -59,6 +60,12 @@ function LoginFormContent() {
         <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#E8DCE5] bg-[#FDF2F8] px-3.5 py-1.5 text-xs font-extrabold text-[#6B214F]">
           <ChefHat size={15} />
           Signing in for Kitchen Display
+        </div>
+      )}
+      {isWaiterIntent && (
+        <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#D4E4B8] bg-[#F2F7E8] px-3.5 py-1.5 text-xs font-extrabold text-[#4D7C0F]">
+          <Utensils size={15} />
+          Signing in for Waiter Ordering
         </div>
       )}
       <form onSubmit={submit} className="mt-7 space-y-5">

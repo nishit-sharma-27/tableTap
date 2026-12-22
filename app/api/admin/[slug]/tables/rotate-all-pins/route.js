@@ -33,7 +33,7 @@ export async function POST(request, { params }) {
       const restaurant = await tx.restaurants.findUnique({ where: { slug }, select: { id: true } });
       if (!restaurant) throw Object.assign(new Error("Restaurant not found."), { status: 404 });
       const tables = await tx.tables.findMany({
-        where: { restaurant_id: restaurant.id },
+        where: { restaurant_id: restaurant.id, table_number: { not: "COUNTER" } },
         select: { id: true, table_number: true, status: true },
       });
       const selected = body.skipOccupied ? tables.filter((table) => table.status === "free") : tables;

@@ -1,5 +1,6 @@
 import { prisma } from "../../../../lib/prisma";
 import { toPlainNumbers } from "../../../../lib/billing";
+import { resetStaleStockForRestaurant } from "../../../../lib/stock";
 import { errorResponse, internalError } from "../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -21,6 +22,8 @@ export async function GET(_request, { params }) {
       },
     });
     if (!restaurant) return errorResponse("Restaurant not found.", 404);
+
+    await resetStaleStockForRestaurant(prisma, restaurant.id);
 
     const menuItems = await prisma.menu_items.findMany({
       where: { restaurant_id: restaurant.id },

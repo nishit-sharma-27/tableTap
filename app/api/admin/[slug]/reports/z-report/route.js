@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "../../../../../../lib/prisma";
 import { getSessionFromRequest } from "../../../../../../lib/auth";
 import { decimalToNumber } from "../../../../../../lib/billing";
+import { getOrderMeta } from "../../../../../../lib/order-labels";
 import { errorResponse, internalError } from "../../../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -182,6 +183,9 @@ export async function GET(request, { params }) {
             select: {
               id: true,
               started_at: true,
+              order_type: true,
+              token_no: true,
+              vehicle_no: true,
               tables_table_sessions_table_idTotables: {
                 select: { table_number: true },
               },
@@ -236,11 +240,22 @@ export async function GET(request, { params }) {
       }
 
       const settledAt = invoice.paid_at || invoice.created_at;
+      const meta = getOrderMeta({
+        orderType: invoice.table_sessions?.order_type,
+        tokenNo: invoice.table_sessions?.token_no,
+        vehicleNo: invoice.table_sessions?.vehicle_no,
+        tableNumber: invoice.table_sessions?.tables_table_sessions_table_idTotables?.table_number,
+      });
       return {
         id: invoice.id,
         invoiceNumber: invoice.invoice_number,
         sessionId: invoice.session_id,
-        tableNumber: invoice.table_sessions?.tables_table_sessions_table_idTotables?.table_number || null,
+        orderType: meta.orderType,
+        tokenNo: meta.tokenNo || null,
+        vehicleNo: meta.vehicleNo || null,
+        tableNumber: meta.orderType === "dine_in"
+          ? invoice.table_sessions?.tables_table_sessions_table_idTotables?.table_number || null
+          : meta.csvLabel,
         paymentMethod: invoice.payment_method,
         paymentStatus: invoice.payment_status,
         subtotal: values.subtotal,

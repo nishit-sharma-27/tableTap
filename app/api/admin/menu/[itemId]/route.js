@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "../../../../../lib/prisma";
 import { toPlainNumbers } from "../../../../../lib/billing";
 import { requireRestaurantAccess } from "../../../../../lib/auth";
+import { todayIstDateValue } from "../../../../../lib/stock";
 import { errorResponse, internalError } from "../../../../../lib/api";
 
 export const runtime = "nodejs";
@@ -16,6 +17,8 @@ const schema = z.object({
   price_full: z.number().positive().max(100000).optional(),
   price_half: z.number().positive().max(100000).nullable().optional(),
   is_available: z.boolean().optional(),
+  daily_stock_limit: z.number().int().min(1).max(100000).nullable().optional(),
+  daily_stock_remaining: z.number().int().min(0).max(100000).nullable().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, "Provide at least one update.");
 
 export async function PATCH(request, { params }) {
@@ -42,6 +45,24 @@ export async function PATCH(request, { params }) {
     const data = { ...body };
     if (body.has_half_portion === false && body.price_half === undefined) data.price_half = null;
     if ("description" in data && typeof data.description === "string") data.description = data.description.trim() || null;
+
+    if ("daily_stock_limit" in body || "daily_stock_remaining" in body) {
+      const nextLimit = body.daily_stock_limit === undefined ? existing.daily_stock_limit : body.daily_stock_limit;
+      if (nextLimit === null) {
+        data.daily_stock_limit = null;
+        data.daily_stock_remaining = null;
+        data.stock_reset_at = null;
+      } else {
+        const requestedRemaining = body.daily_stock_remaining === undefined
+          ? (existing.daily_stock_remaining ?? nextLimit)
+          : (body.daily_stock_remaining ?? nextLimit);
+        const clamped = Math.min(nextLimit, Math.max(0, Number(requestedRemaining)));
+        data.daily_stock_limit = nextLimit;
+        data.daily_stock_remaining = clamped;
+        data.stock_reset_at = todayIstDateValue();
+        if (clamped === 0) data.is_available = false;
+      }
+    }
     const updated = await prisma.menu_items.update({
       where: { id: itemId },
       data,

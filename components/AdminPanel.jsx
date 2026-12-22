@@ -1,14 +1,17 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut, Menu, ExternalLink } from "lucide-react";
+import { Store, LayoutGrid, UtensilsCrossed, QrCode, BarChart3, Users, Timer, Pencil, Check, X, Search, RefreshCw, Printer, Download, Receipt, Banknote, Smartphone, CreditCard, TrendingUp, Armchair, IndianRupee, ChefHat, Plus, Trash2, Settings, LogOut, Menu, ExternalLink, ShieldAlert, ShoppingBag, Car } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import useLiveSync from "../hooks/useLiveSync";
 import { downloadGstInvoicePdf } from "../lib/invoicePdf";
 import Gstr1ExportCard from "./admin/Gstr1ExportCard";
 import ReportsPanel from "./admin/ReportsPanel";
+import AuditLogView from "./admin/AuditLogView";
+import QuickOrderModal from "./admin/QuickOrderModal";
 import ReceiptActionsBar from "./receipts/ReceiptActionsBar";
+import { getOrderMeta } from "../lib/order-labels";
 
 const R = (n) => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const R2 = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -50,7 +53,8 @@ const calc = (t) => {
   const gstCents = Math.round(gst * 100), cgstCents = Math.round(gstCents / 2);
   return { sub, disc, gst, half: cgstCents / 100, sgst: (gstCents - cgstCents) / 100, total: Math.round(tx + gst) };
 };
-const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["reports", "Reports", BarChart3], ["settings", "Settings", Settings]];
+const NAV = [["tables", "Live Tables", LayoutGrid], ["menu", "Menu", UtensilsCrossed], ["qr", "QR Codes", QrCode], ["sales", "Sales & GST", BarChart3], ["reports", "Reports", BarChart3], ["audit", "Audit Log", ShieldAlert], ["settings", "Settings", Settings]];
+const VOID_REASON_CHIPS = ["Guest changed mind", "Wrong entry", "Kitchen out of stock", "Quality issue"];
 const MODE_ICON = { "Counter UPI": Smartphone, "Online UPI": Smartphone, Cash: Banknote, Card: CreditCard };
 const MODE_COL = { "Counter UPI": "#EA580C", "Online UPI": "#F97316", Cash: "#16A34A", Card: "#78716C" };
 const paymentDetails = (method) => {
@@ -74,6 +78,8 @@ const mapMenuItem = (item) => ({
   half: item.price_half === null ? null : Number(item.price_half),
   full: Number(item.price_full),
   stock: item.is_available,
+  dailyStockLimit: item.daily_stock_limit ?? null,
+  dailyStockRemaining: item.daily_stock_remaining ?? null,
 });
 const blankDish = () => ({
   name: "",
@@ -85,6 +91,8 @@ const blankDish = () => ({
   price_full: "",
   price_half: "",
   is_available: true,
+  daily_stock_limit: "",
+  daily_stock_remaining: "",
 });
 const discountedBill = (bill, discount, gstRate) => {
   const subtotalCents = Math.round(Number(bill.sub) * 100);
@@ -109,6 +117,9 @@ function App() {
   const [open, setOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [tables, setTables] = useState([]);
+  const [quickOrders, setQuickOrders] = useState([]);
+  const [orderFilter, setOrderFilter] = useState("all");
+  const [quickModalOpen, setQuickModalOpen] = useState(false);
   const [menu, setMenu] = useState([]);
   const [inv, setInv] = useState([]);
   const [metrics, setMetrics] = useState({ todayRevenue: 0, activeTables: 0, totalOrders: 0, pendingBills: 0 });
@@ -120,6 +131,11 @@ function App() {
   const [now, setNow] = useState(Date.now());
   const [sel, setSel] = useState(null);
   const [discountInput, setDiscountInput] = useState("0");
+  const [discountReason, setDiscountReason] = useState("");
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voidRestock, setVoidRestock] = useState(false);
+  const [voidBusy, setVoidBusy] = useState(false);
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [walkInItem, setWalkInItem] = useState({ name: "", unitPrice: "", quantity: "1", isVeg: true });
   const [receipt, setReceipt] = useState(false);
@@ -158,6 +174,9 @@ function App() {
   }, []);
   useEffect(() => {
     setDiscountInput("0");
+    setDiscountReason("");
+    setVoidTarget(null);
+    setVoidReason("");
     setWalkInOpen(false);
     setWalkInItem({ name: "", unitPrice: "", quantity: "1", isVeg: true });
   }, [sel]);
@@ -180,6 +199,9 @@ function App() {
       sessionId: table.session?.id,
       runningBill: table.runningBill,
       rounds: table.rounds.map((round) => round.order_items.map((item) => ({
+        id: item.id,
+        menuItemId: item.menu_item_id || null,
+        roundId: round.id,
         n: item.item_name,
         veg: item.is_veg,
         q: item.quantity,
@@ -187,6 +209,38 @@ function App() {
         portion: item.portion,
       }))),
       apiRounds: table.rounds,
+      orderType: "dine_in",
+      tokenNo: null,
+      vehicleNo: null,
+      discount: 0,
+      gstRate: Number(data.restaurant?.gst_rate) || 5,
+    })));
+    setQuickOrders((data.quickOrders || []).map((order) => ({
+      id: order.sessionId,
+      n: order.token_no || order.order_type,
+      pin: "0000",
+      status: order.status === "bill_requested" ? "bill" : "occupied",
+      guests: order.guestName ? 1 : 0,
+      guestName: order.guestName || "",
+      since: order.startedAt ? new Date(order.startedAt).getTime() : 0,
+      sessionId: order.sessionId,
+      runningBill: order.runningBill,
+      rounds: (order.rounds || []).map((round) =>
+        (round.order_items || []).map((item) => ({
+          id: item.id,
+          menuItemId: item.menu_item_id || null,
+          roundId: round.id,
+          n: item.item_name,
+          veg: item.is_veg,
+          q: item.quantity,
+          p: Number(item.unit_price),
+          portion: item.portion,
+        })),
+      ),
+      apiRounds: order.rounds || [],
+      orderType: order.order_type,
+      tokenNo: order.token_no,
+      vehicleNo: order.vehicle_no,
       discount: 0,
       gstRate: Number(data.restaurant?.gst_rate) || 5,
     })));
@@ -194,6 +248,9 @@ function App() {
     setInv((data.invoices || []).map((invoice) => ({
       no: invoice.invoice_number,
       table: invoice.table_number,
+      orderType: invoice.order_type || "dine_in",
+      tokenNo: invoice.token_no || null,
+      vehicleNo: invoice.vehicle_no || null,
       ...paymentDetails(invoice.payment_method),
       invoice,
       total: Number(invoice.grand_total),
@@ -215,7 +272,9 @@ function App() {
     { intervalMs: 8000 },
   );
 
-  const cur = tables.find((t) => t.n === sel);
+  const cur =
+    tables.find((t) => t.id === sel || t.n === sel) ||
+    quickOrders.find((o) => o.id === sel || o.sessionId === sel);
   const revenue = Number(metrics.todayRevenue || 0);
   const occ = Number(metrics.activeTables || 0);
   const pending = Number(metrics.pendingBills || 0);
@@ -229,14 +288,31 @@ function App() {
       const response = await fetch("/api/invoices/settle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: table.sessionId, paymentMethod, discountAmount }),
+        body: JSON.stringify({
+          sessionId: table.sessionId,
+          paymentMethod,
+          discountAmount,
+          discountReason: discountAmount > 0 ? discountReason.trim() || undefined : undefined,
+        }),
       });
       const result = await response.json();
       if (!response.ok) return setError(result.error || "Could not settle this bill.");
       setReceiptData({
         restaurant,
-        table: { table_number: table.n },
-        session: { id: table.sessionId, status: "paid", started_at: table.since ? new Date(table.since) : null },
+        table: {
+          table_number: table.n,
+          order_type: table.orderType || "dine_in",
+          token_no: table.tokenNo || null,
+          vehicle_no: table.vehicleNo || null,
+        },
+        session: {
+          id: table.sessionId,
+          status: "paid",
+          started_at: table.since ? new Date(table.since) : null,
+          order_type: table.orderType || "dine_in",
+          token_no: table.tokenNo || null,
+          vehicle_no: table.vehicleNo || null,
+        },
         rounds: table.apiRounds || [],
         invoice: result.invoice,
         bill: {
@@ -249,11 +325,101 @@ function App() {
       });
       setSel(null);
       setReceipt(true);
-      setToast(`Table #${pad(table.n)} paid via ${modeLabel} • ${R(result.invoice.grand_total)} • Invoice ${result.invoice.invoice_number}`);
+      const settledMeta = getOrderMeta({
+        orderType: table.orderType,
+        tokenNo: table.tokenNo,
+        vehicleNo: table.vehicleNo,
+        tableNumber: table.n,
+      });
+      setToast(`${settledMeta.receiptLabel} paid via ${modeLabel} • ${R(result.invoice.grand_total)} • Invoice ${result.invoice.invoice_number}`);
+      refreshTables();
     } catch (requestError) {
       setError(requestError.message || "Could not reach the invoice service.");
     }
   };
+  const submitVoidItem = async () => {
+    if (!voidTarget || !restaurantSlug) return;
+    const trimmed = voidReason.trim();
+    if (trimmed.length < 3) {
+      return setError("Please enter a void reason (at least 3 characters).");
+    }
+    setVoidBusy(true);
+    try {
+      const response = await fetch(
+        `/api/admin/${encodeURIComponent(restaurantSlug)}/orders/items/${encodeURIComponent(voidTarget.item.id)}/void`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reason: trimmed,
+            restock: Boolean(voidRestock && voidTarget.isTracked),
+          }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        setError(result.error || "Could not void this item.");
+        return;
+      }
+      setTables((current) =>
+        current.map((table) => {
+          if (table.id !== voidTarget.tableId) return table;
+          const nextRounds = table.rounds
+            .map((round) => round.filter((entry) => entry.id !== voidTarget.item.id))
+            .filter((round) => round.length > 0);
+          const nextApiRounds = (table.apiRounds || [])
+            .map((round) => ({
+              ...round,
+              order_items: (round.order_items || []).filter(
+                (entry) => entry.id !== voidTarget.item.id,
+              ),
+            }))
+            .filter((round) => round.order_items.length > 0);
+          return {
+            ...table,
+            rounds: nextRounds,
+            apiRounds: nextApiRounds,
+            runningBill: null,
+          };
+        }),
+      );
+      setQuickOrders((current) =>
+        current.map((order) => {
+          if (order.id !== voidTarget.tableId) return order;
+          const nextRounds = order.rounds
+            .map((round) => round.filter((entry) => entry.id !== voidTarget.item.id))
+            .filter((round) => round.length > 0);
+          const nextApiRounds = (order.apiRounds || [])
+            .map((round) => ({
+              ...round,
+              order_items: (round.order_items || []).filter(
+                (entry) => entry.id !== voidTarget.item.id,
+              ),
+            }))
+            .filter((round) => round.order_items.length > 0);
+          return {
+            ...order,
+            rounds: nextRounds,
+            apiRounds: nextApiRounds,
+            runningBill: null,
+          };
+        }),
+      );
+      setVoidTarget(null);
+      setVoidReason("");
+      setVoidRestock(false);
+      setError("");
+      setToast(
+        `Voided ${voidTarget.item.q}× ${voidTarget.item.n}${result.restocked ? ` • Restocked +${voidTarget.item.q}` : ""} • Logged in Audit Log`,
+      );
+      refreshTables();
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the void service.");
+    } finally {
+      setVoidBusy(false);
+    }
+  };
+
   const rotate = async (table) => {
     try {
       const response = await fetch(`/api/admin/tables/${encodeURIComponent(table.id)}/pin`, { method: "PATCH" });
@@ -389,7 +555,26 @@ function App() {
       price_full: String(item.full),
       price_half: item.half === null ? "" : String(item.half),
       is_available: item.stock,
+      daily_stock_limit: item.dailyStockLimit === null ? "" : String(item.dailyStockLimit),
+      daily_stock_remaining: item.dailyStockRemaining === null ? "" : String(item.dailyStockRemaining),
     } : blankDish());
+  };
+
+  const resetDailyStock = async () => {
+    if (!restaurantSlug) return;
+    if (!window.confirm("Reset all tracked menu items back to their daily plate limits and mark them Available?")) return;
+    try {
+      const response = await fetch(
+        `/api/admin/${encodeURIComponent(restaurantSlug)}/menu/reset-stock`,
+        { method: "POST" },
+      );
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "Could not reset daily stock.");
+      setToast(`Reset today's stock for ${result.resetCount} tracked item(s).`);
+      refreshTables();
+    } catch (requestError) {
+      setError(requestError.message || "Could not reach the stock service.");
+    }
   };
 
   const saveDish = async () => {
@@ -399,6 +584,14 @@ function App() {
     if (!(Number(dishForm.price_full) > 0) || (dishForm.has_half_portion && !(Number(dishForm.price_half) > 0))) {
       return setError("Enter a valid full price and, when enabled, a valid half price.");
     }
+    const parsedLimit = dishForm.daily_stock_limit === "" ? null : Number(dishForm.daily_stock_limit);
+    const parsedRemaining = dishForm.daily_stock_remaining === "" ? null : Number(dishForm.daily_stock_remaining);
+    if (parsedLimit !== null && (!Number.isInteger(parsedLimit) || parsedLimit < 1)) {
+      return setError("Daily plate limit must be a positive whole number (or leave blank for unlimited).");
+    }
+    if (parsedLimit !== null && parsedRemaining !== null && (!Number.isInteger(parsedRemaining) || parsedRemaining < 0 || parsedRemaining > parsedLimit)) {
+      return setError(`Remaining stock must be between 0 and ${parsedLimit}.`);
+    }
     const body = {
       ...dishForm,
       name: dishForm.name.trim(),
@@ -406,6 +599,8 @@ function App() {
       description: dishForm.description.trim() || null,
       price_full: Number(dishForm.price_full),
       price_half: dishForm.has_half_portion ? Number(dishForm.price_half) : null,
+      daily_stock_limit: parsedLimit,
+      daily_stock_remaining: parsedLimit === null ? null : (parsedRemaining ?? parsedLimit),
     };
     try {
       const response = await fetch(
@@ -518,8 +713,19 @@ function App() {
 
   const downloadTableBill = (table, bill) => downloadPdf({
     restaurant,
-    table: { table_number: table.n },
-    session: { id: table.sessionId, guestName: table.guests ? "Guest" : "" },
+    table: {
+      table_number: table.n,
+      order_type: table.orderType || "dine_in",
+      token_no: table.tokenNo || null,
+      vehicle_no: table.vehicleNo || null,
+    },
+    session: {
+      id: table.sessionId,
+      guestName: table.guestName || (table.guests ? "Guest" : ""),
+      order_type: table.orderType || "dine_in",
+      token_no: table.tokenNo || null,
+      vehicle_no: table.vehicleNo || null,
+    },
     rounds: table.apiRounds || [],
     invoice: null,
     bill: { subtotal: bill.sub, discount: bill.disc, cgst: bill.half, sgst: bill.sgst, grandTotal: bill.total },
@@ -530,7 +736,12 @@ function App() {
     const session = invoice.table_sessions;
     downloadPdf({
       restaurant,
-      table: { table_number: entry.table },
+      table: {
+        table_number: entry.table,
+        order_type: entry.orderType || session?.order_type || "dine_in",
+        token_no: entry.tokenNo || session?.token_no || null,
+        vehicle_no: entry.vehicleNo || session?.vehicle_no || null,
+      },
       session,
       rounds: session?.order_rounds || [],
       invoice,
@@ -549,7 +760,12 @@ function App() {
     const session = invoice.table_sessions;
     setReceiptData({
       restaurant,
-      table: { table_number: entry.table },
+      table: {
+        table_number: entry.table,
+        order_type: entry.orderType || session?.order_type || "dine_in",
+        token_no: entry.tokenNo || session?.token_no || null,
+        vehicle_no: entry.vehicleNo || session?.vehicle_no || null,
+      },
       session,
       rounds: session?.order_rounds || [],
       invoice,
@@ -591,6 +807,16 @@ function App() {
           <span className="flex-1">Open Kitchen Display</span>
           <ExternalLink size={14} className="shrink-0 opacity-75" />
         </a>
+        <a
+          href="/waiter"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 flex min-h-[44px] items-center gap-2.5 rounded-xl border border-white/15 bg-white/[.04] px-3 py-2.5 text-sm font-bold text-stone-300 transition hover:bg-[#4D7C0F]/60 hover:text-white"
+        >
+          <UtensilsCrossed size={17} className="shrink-0" />
+          <span className="flex-1">Waiter / Staff App</span>
+          <ExternalLink size={14} className="shrink-0 opacity-75" />
+        </a>
         <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.04] p-3"><p className="truncate text-xs font-bold text-stone-200">{restaurantName}</p><p className="mt-1 flex items-center gap-1.5 text-[10px] text-stone-400"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Live database sync</p></div>
         <button onClick={logout} className="mt-3 flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2.5 text-sm font-bold text-stone-300 hover:bg-white/[.06] hover:text-white"><LogOut size={17} />Logout</button>
       </aside>
@@ -620,6 +846,17 @@ function App() {
                 <span className="flex-1">Open Kitchen Display</span>
                 <ExternalLink size={14} className="shrink-0 opacity-75" />
               </a>
+              <a
+                href="/waiter"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileNav(false)}
+                className="mt-2 flex min-h-[44px] items-center gap-2.5 rounded-xl border border-white/15 bg-white/[.04] px-3 py-2.5 text-sm font-bold text-stone-300 transition hover:bg-[#4D7C0F]/60 hover:text-white"
+              >
+                <UtensilsCrossed size={17} className="shrink-0" />
+                <span className="flex-1">Waiter / Staff App</span>
+                <ExternalLink size={14} className="shrink-0 opacity-75" />
+              </a>
             </motion.aside>
           </>
         )}
@@ -644,13 +881,112 @@ function App() {
 
         <main className="px-4 md:px-6">
           {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 font-semibold text-red-700 print:hidden">{error}</p>}
-          {view === "tables" && (
-            <section>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+          {view === "tables" && (() => {
+            const parcelCount = quickOrders.filter((o) => o.orderType === "takeaway").length;
+            const carCount = quickOrders.filter((o) => o.orderType === "car_dine_in").length;
+            const shownQuick = quickOrders.filter((o) => orderFilter === "all" || o.orderType === orderFilter);
+            const showDineIn = orderFilter === "all" || orderFilter === "dine_in";
+            const showQuick = (orderFilter === "all" || orderFilter === "takeaway" || orderFilter === "car_dine_in") && shownQuick.length > 0;
+            return (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="mr-auto text-xl font-black">Live Table Status</h2>
-                <button onClick={rotateAllPins} className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-bold"><RefreshCw size={16} />Rotate All PINs</button>
-                <button onClick={createTable} className="flex items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2 text-sm font-extrabold text-white"><Plus size={17} />Add Table</button>
+                <button
+                  type="button"
+                  onClick={() => setQuickModalOpen(true)}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#6B214F] px-3.5 py-2 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#50163B]"
+                >
+                  <ShoppingBag size={16} /> New Parcel / Car Order
+                </button>
+                <button onClick={rotateAllPins} className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-bold"><RefreshCw size={16} />Rotate All PINs</button>
+                <button onClick={createTable} className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2 text-sm font-extrabold text-white"><Plus size={17} />Add Table</button>
               </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ["all", `All (${tables.length + quickOrders.length})`],
+                  ["dine_in", `Dine-In (${tables.length})`],
+                  ["takeaway", `Parcel (${parcelCount})`],
+                  ["car_dine_in", `Car Dine-In (${carCount})`],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setOrderFilter(key)}
+                    aria-pressed={orderFilter === key}
+                    className={`min-h-[38px] rounded-full border px-3.5 text-xs font-extrabold transition ${
+                      orderFilter === key
+                        ? "border-[#6B214F] bg-[#6B214F] text-white"
+                        : "border-[#E8DCE5] bg-white text-[#63545E] hover:border-[#6B214F]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {showQuick && (
+                <div className="space-y-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-[#63545E]">
+                    Active Parcel &amp; Car Dine-In Orders
+                  </p>
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
+                    {shownQuick.map((order) => {
+                      const c = calc(order);
+                      const mins = Math.floor((now - order.since) / 60000);
+                      const isCar = order.orderType === "car_dine_in";
+                      return (
+                        <motion.div
+                          key={order.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          whileHover={{ y: -2 }}
+                          onClick={() => setSel(order.id)}
+                          className={`cursor-pointer rounded-2xl border-2 bg-white p-4 shadow-card transition-shadow hover:shadow-warm ${
+                            isCar ? "border-[#6B214F]" : "border-[#4D7C0F]"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold text-white ${
+                                isCar ? "bg-[#6B214F]" : "bg-[#4D7C0F]"
+                              }`}
+                            >
+                              {isCar ? <Car size={12} /> : <ShoppingBag size={12} />}
+                              {isCar ? `CAR • ${order.tokenNo}` : `PARCEL • ${order.tokenNo}`}
+                            </span>
+                          </div>
+                          {isCar && order.vehicleNo && (
+                            <p className="mt-1.5 font-mono text-sm font-black tracking-wide text-[#6B214F]">
+                              {order.vehicleNo}
+                            </p>
+                          )}
+                          <p className="mt-2 font-mono text-2xl font-bold text-ink tabular-nums">
+                            {R(c.total)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#63545E]">
+                            {order.guestName ? `${order.guestName} • ` : ""}{mins} min • {order.rounds.length} Round{order.rounds.length !== 1 ? "s" : ""}
+                          </p>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(orderFilter === "takeaway" || orderFilter === "car_dine_in") && shownQuick.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-[#E8DCE5] bg-white px-5 py-10 text-center">
+                  <p className="font-bold text-[#1F131B]">No active {orderFilter === "car_dine_in" ? "Car Dine-In" : "Parcel"} orders</p>
+                  <button
+                    type="button"
+                    onClick={() => setQuickModalOpen(true)}
+                    className="mt-3 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#6B214F] px-4 text-sm font-extrabold text-white hover:bg-[#50163B]"
+                  >
+                    <Plus size={16} /> Create Order
+                  </button>
+                </div>
+              )}
+
+              {showDineIn && (
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
                 {tables.map((t) => {
                   const c = calc(t), mins = Math.floor((now - t.since) / 60000), rounds = t.rounds.filter((r) => r.length).length;
@@ -673,15 +1009,18 @@ function App() {
                   );
                 })}
               </div>
+              )}
             </section>
-          )}
+            );
+          })()}
 
           {view === "menu" && (
             <section>
               <div className="mb-3 flex flex-wrap items-center gap-3">
                 <h2 className="mr-auto text-xl font-black">Live Menu</h2>
                 <div className="relative w-full sm:w-64"><Search size={16} className="absolute left-3 top-3 text-stone-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search dishes…" className={inp + " pl-9"} /></div>
-                <button onClick={() => openDishForm()} className="flex items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2.5 text-sm font-extrabold text-white"><Plus size={17} />Add New Dish</button>
+                <button type="button" onClick={resetDailyStock} className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#D4E4B8] bg-[#F2F7E8] px-3.5 py-2 text-sm font-extrabold text-[#4D7C0F] hover:bg-[#E7F0D6]"><RefreshCw size={15} />Reset Today&apos;s Stock</button>
+                <button onClick={() => openDishForm()} className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#EA580C] px-3 py-2.5 text-sm font-extrabold text-white"><Plus size={17} />Add New Dish</button>
               </div>
               <div className="mb-3 flex gap-2 overflow-x-auto pb-1">{categories.map((c) => <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full border px-4 py-1.5 text-sm font-bold ${cat === c ? "border-[#EA580C] bg-[#EA580C] text-white" : "border-[#E7E5E4] bg-white text-stone-600"}`}>{c}</button>)}</div>
               <div className="space-y-2">
@@ -692,7 +1031,20 @@ function App() {
                       <VegMark veg={d.veg} /><div><p className="font-extrabold">{d.name}</p><span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">{d.cat}</span></div>
                     </div>
                     <div className={`text-sm ${d.stock ? "" : "opacity-50"}`}><p>{d.half !== null && <span className="mr-3 text-stone-500">Half <b className="text-[#1C1917]">{R(d.half)}</b></span>}<span className="text-stone-500">{d.half !== null ? "Full" : "Price"} <b className="text-[#1C1917]">{R(d.full)}</b></span></p></div>
-                    {!d.stock && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-xs font-bold text-stone-600">Hidden from QR Menu</span>}
+                    {d.dailyStockLimit !== null && (() => {
+                      const rem = Math.max(0, Number(d.dailyStockRemaining ?? 0));
+                      const badgeCls = rem === 0
+                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                        : rem <= 5
+                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                          : "border-[#D4E4B8] bg-[#F2F7E8] text-[#4D7C0F]";
+                      return (
+                        <span className={`rounded-full border px-2.5 py-1 font-mono text-xs font-extrabold tabular-nums ${badgeCls}`}>
+                          {rem === 0 ? `0 / ${d.dailyStockLimit} • Auto-86` : `${rem} / ${d.dailyStockLimit} left`}
+                        </span>
+                      );
+                    })()}
+                    {!d.stock && d.dailyStockLimit === null && <span className="rounded-full bg-stone-200 px-2.5 py-1 text-xs font-bold text-stone-600">Hidden from QR Menu</span>}
                     <div className="ml-auto flex items-center gap-3">
                       <span className={`text-xs font-bold ${d.stock ? "text-[#16A34A]" : "text-stone-500"}`}>{d.stock ? "In Stock" : "Sold Out"}</span>
                       <Toggle on={d.stock} set={async (value) => {
@@ -754,7 +1106,15 @@ function App() {
                 <Card cls="overflow-x-auto">
                   <table className="w-full min-w-[860px] text-left text-sm">
                     <thead className="border-b border-[#E7E5E4] text-xs uppercase text-stone-500"><tr><th className="p-3">Invoice</th><th>Table</th><th>Paid at</th><th>Mode</th><th className="text-right">GST</th><th className="p-3 text-right">Total</th><th className="p-3">Receipt</th></tr></thead>
-                    <tbody>{list.map((i) => <tr key={i.no} className="border-b border-stone-100 last:border-0"><td className="p-3 font-mono font-bold">{i.no}</td><td>#{pad(i.table)}</td><td>{new Date(i.time).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</td><td><span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: MODE_COL[i.mode] }}>{i.mode}</span></td><td className="text-right">{R2(Number(i.invoice.cgst_amount) + Number(i.invoice.sgst_amount))}</td><td className="p-3 text-right font-extrabold">{R(i.total)}</td><td className="p-3"><div className="flex items-center gap-1.5"><button onClick={() => openInvoiceReceipt(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-[#E8DCE5] bg-[#FDF2F8] px-2.5 py-1.5 text-xs font-bold text-[#6B214F] hover:bg-[#F9E3EE]">Print / Share</button><button onClick={() => downloadInvoice(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-bold hover:bg-stone-50">Download PDF</button></div></td></tr>)}</tbody>
+                    <tbody>{list.map((i) => {
+                      const invMeta = getOrderMeta({
+                        orderType: i.orderType,
+                        tokenNo: i.tokenNo,
+                        vehicleNo: i.vehicleNo,
+                        tableNumber: i.table,
+                      });
+                      return <tr key={i.no} className="border-b border-stone-100 last:border-0"><td className="p-3 font-mono font-bold">{i.no}</td><td className="whitespace-nowrap">{invMeta.orderType === "dine_in" ? `#${pad(i.table)}` : invMeta.csvLabel}</td><td>{new Date(i.time).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</td><td><span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: MODE_COL[i.mode] }}>{i.mode}</span></td><td className="text-right">{R2(Number(i.invoice.cgst_amount) + Number(i.invoice.sgst_amount))}</td><td className="p-3 text-right font-extrabold">{R(i.total)}</td><td className="p-3"><div className="flex items-center gap-1.5"><button onClick={() => openInvoiceReceipt(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-[#E8DCE5] bg-[#FDF2F8] px-2.5 py-1.5 text-xs font-bold text-[#6B214F] hover:bg-[#F9E3EE]">Print / Share</button><button onClick={() => downloadInvoice(i)} className="min-h-[40px] whitespace-nowrap rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs font-bold hover:bg-stone-50">Download PDF</button></div></td></tr>;
+                    })}</tbody>
                   </table>
                   {list.length === 0 && <p className="p-6 text-center text-stone-500">No invoices for this filter.</p>}
                 </Card>
@@ -762,6 +1122,7 @@ function App() {
             );
           })()}
           {view === "reports" && <ReportsPanel restaurantSlug={restaurantSlug} />}
+          {view === "audit" && <AuditLogView restaurantSlug={restaurantSlug} />}
           {view === "settings" && (
             <section className="max-w-2xl space-y-4">
               <div>
@@ -769,8 +1130,8 @@ function App() {
                 <p className="mt-1 text-sm text-stone-500">Manage staff access for {restaurantName}. Staff can sign in to the Kitchen Display System.</p>
               </div>
               <Card cls="p-5">
-                <h3 className="mb-1 text-lg font-extrabold">Create Staff / Kitchen Login</h3>
-                <p className="mb-4 text-sm text-stone-500">New staff accounts are scoped to this restaurant and can only access the KDS.</p>
+                <h3 className="mb-1 text-lg font-extrabold">Create Staff Account</h3>
+                <p className="mb-4 text-sm text-stone-500">Kitchen staff sign in to <b>/kds</b>; Waiters sign in to <b>/waiter</b> to punch orders without a PIN.</p>
                 <form onSubmit={createStaff} className="space-y-3">
                   <label className="block text-sm font-bold">Full name
                     <input required minLength={2} maxLength={120} value={staffForm.fullName} onChange={(event) => setStaffForm({ ...staffForm, fullName: event.target.value })} className={inp + " mt-1"} />
@@ -783,7 +1144,7 @@ function App() {
                   </label>
                   <label className="block text-sm font-bold">Role
                     <select value={staffForm.role} onChange={(event) => setStaffForm({ ...staffForm, role: event.target.value })} className={inp + " mt-1"}>
-                      <option value="kitchen">Kitchen</option>
+                      <option value="kitchen">Kitchen Staff</option>
                       <option value="waiter">Waiter</option>
                     </select>
                   </label>
@@ -821,6 +1182,23 @@ function App() {
                 <input type="number" min="0.01" step="0.01" value={dishForm.price_half} onChange={(event) => setDishForm({ ...dishForm, price_half: event.target.value })} className={inp + " mt-1"} />
               </label>}
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-bold">Daily Plate Limit (blank = unlimited)
+                <input type="number" min="1" step="1" value={dishForm.daily_stock_limit} onChange={(event) => {
+                  const val = event.target.value;
+                  setDishForm({
+                    ...dishForm,
+                    daily_stock_limit: val,
+                    daily_stock_remaining: val === "" ? "" : (dishForm.daily_stock_remaining === "" ? val : dishForm.daily_stock_remaining),
+                  });
+                }} placeholder="e.g. 40" className={inp + " mt-1"} />
+              </label>
+              {dishForm.daily_stock_limit !== "" && (
+                <label className="text-sm font-bold">Remaining Today
+                  <input type="number" min="0" max={dishForm.daily_stock_limit} step="1" value={dishForm.daily_stock_remaining} onChange={(event) => setDishForm({ ...dishForm, daily_stock_remaining: event.target.value })} placeholder="e.g. 40" className={inp + " mt-1"} />
+                </label>
+              )}
+            </div>
             <div className="flex flex-wrap gap-4 rounded-xl bg-stone-50 p-3 text-sm font-semibold">
               <label className="flex items-center gap-2"><input type="checkbox" checked={dishForm.is_veg} onChange={(event) => setDishForm({ ...dishForm, is_veg: event.target.checked })} />Vegetarian</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={dishForm.is_bestseller} onChange={(event) => setDishForm({ ...dishForm, is_bestseller: event.target.checked })} />Bestseller</label>
@@ -834,8 +1212,8 @@ function App() {
         </Modal>
       )}
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[#E7E5E4] bg-white md:hidden print:hidden">
-        {NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold ${view === k ? "text-[#EA580C]" : "text-stone-500"}`}><Ic size={22} />{l}</button>)}
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex overflow-x-auto border-t border-[#E8DCE5] bg-white md:hidden print:hidden">
+        {NAV.map(([k, l, Ic]) => <button key={k} onClick={() => setView(k)} className={`flex min-w-[68px] flex-1 shrink-0 flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold ${view === k ? "text-[#6B214F]" : "text-[#63545E]"}`}><Ic size={20} /><span className="truncate">{l}</span></button>)}
       </nav>
 
       {cur && (() => {
@@ -845,14 +1223,51 @@ function App() {
             <div className="absolute inset-0 bg-black/40" onClick={() => setSel(null)} />
             <aside className="relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
               <div className="flex items-center justify-between border-b border-[#E7E5E4] p-4">
-                <div><p className="text-xl font-black">Table #{pad(cur.n)} Bill</p><p className="text-sm text-stone-500">{cur.guests} guests • {cur.status === "bill" ? "Bill requested" : "Dining"}</p></div>
+                <div>
+                  <p className="text-xl font-black">
+                    {cur.orderType === "takeaway"
+                      ? `Parcel • ${cur.tokenNo}`
+                      : cur.orderType === "car_dine_in"
+                        ? `Car • ${cur.tokenNo}`
+                        : `Table #${pad(cur.n)} Bill`}
+                  </p>
+                  <p className="text-sm text-stone-500">
+                    {cur.orderType === "car_dine_in" && cur.vehicleNo ? `${cur.vehicleNo} • ` : ""}
+                    {cur.guestName ? `${cur.guestName} • ` : `${cur.guests} guests • `}
+                    {cur.status === "bill" ? "Bill requested" : cur.orderType === "dine_in" ? "Dining" : "Active"}
+                  </p>
+                </div>
                 <button aria-label="Close" onClick={() => setSel(null)} className="rounded-full p-2 hover:bg-stone-100"><X size={22} /></button>
               </div>
               <div className="flex-1 space-y-4 overflow-y-auto p-4">
                 {cur.rounds.flat().length === 0 && <p className="rounded-xl bg-stone-50 p-4 text-center text-sm text-stone-500">No items in this session.</p>}
                 {cur.rounds.map((r, ri) => r.length > 0 && (
                   <div key={ri}><p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#EA580C]">Round {ri + 1}</p>
-                    {r.map((i, k) => <div key={k} className="flex items-center gap-2 py-1.5 text-sm"><VegMark veg={i.veg} /><span className="flex-1">{i.q} × {i.n}{i.portion ? ` (${i.portion})` : ""}</span><b>{R(i.q * i.p)}</b></div>)}</div>
+                    {r.map((i, k) => (
+                      <div key={i.id || k} className="flex items-center gap-2 py-1.5 text-sm">
+                        <VegMark veg={i.veg} />
+                        <span className="min-w-0 flex-1 truncate">{i.q} × {i.n}{i.portion ? ` (${i.portion})` : ""}</span>
+                        <b className="font-mono tabular-nums">{R(i.q * i.p)}</b>
+                        {i.id && (
+                          <button
+                            type="button"
+                            aria-label={`Void ${i.n}`}
+                            onClick={() => {
+                              const linked = menu.find((entry) => entry.id === i.menuItemId);
+                              const isTracked = Boolean(linked && linked.dailyStockLimit !== null);
+                              setVoidTarget({ tableId: cur.id, tableNumber: cur.n, item: i, isTracked });
+                              setVoidReason("");
+                              setVoidRestock(isTracked);
+                            }}
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100"
+                          >
+                            <Trash2 size={12} />
+                            Void
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 ))}
                 <div className="border-t border-stone-200 pt-3">
                   <button onClick={() => setWalkInOpen((value) => !value)} className="flex items-center gap-1.5 rounded-lg border border-stone-300 px-3 py-2 text-sm font-bold"><Plus size={16} />Add Walk-In Item</button>
@@ -880,6 +1295,18 @@ function App() {
                 <label className="block text-sm font-bold">Manual discount (₹)
                   <input type="number" min="0" max={calc(cur).sub} step="0.01" value={discountInput} onChange={(event) => setDiscountInput(event.target.value)} className={inp + " mt-1"} />
                 </label>
+                {Number(discountInput) > 0 && (
+                  <label className="block text-xs font-bold text-[#63545E]">Discount reason (logged in Audit Log)
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={discountReason}
+                      onChange={(event) => setDiscountReason(event.target.value)}
+                      placeholder="e.g. Loyalty discount, service apology"
+                      className={inp + " mt-1"}
+                    />
+                  </label>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button disabled={!calc(cur).sub} onClick={() => settle(cur, "cash", "Cash", Number(discountInput))} className="flex items-center justify-center gap-1.5 rounded-xl bg-[#16A34A] py-3 text-sm font-extrabold text-white disabled:opacity-40"><Banknote size={18} /> Mark Paid — Cash</button>
                   <button disabled={!calc(cur).sub} onClick={() => settle(cur, "counter_upi", "Counter UPI", Number(discountInput))} className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EA580C] py-3 text-sm font-extrabold text-white disabled:opacity-40"><Smartphone size={18} /> Mark Paid — Counter UPI</button>
@@ -888,8 +1315,19 @@ function App() {
                   <button onClick={() => {
                     setReceiptData({
                       restaurant,
-                      table: { table_number: cur.n },
-                      session: { id: cur.sessionId, guestName: cur.guests ? "Guest" : "" },
+                      table: {
+                        table_number: cur.n,
+                        order_type: cur.orderType || "dine_in",
+                        token_no: cur.tokenNo || null,
+                        vehicle_no: cur.vehicleNo || null,
+                      },
+                      session: {
+                        id: cur.sessionId,
+                        guestName: cur.guestName || (cur.guests ? "Guest" : ""),
+                        order_type: cur.orderType || "dine_in",
+                        token_no: cur.tokenNo || null,
+                        vehicle_no: cur.vehicleNo || null,
+                      },
                       rounds: cur.apiRounds || [],
                       invoice: null,
                       bill: { subtotal: c.sub, discount: c.disc, cgst: c.half, sgst: c.sgst, grandTotal: c.total },
@@ -912,7 +1350,19 @@ function App() {
             {restaurant.address && <p className="mt-1 text-center">{restaurant.address}</p>}
             {restaurant.phone && <p className="text-center">Phone: {restaurant.phone}</p>}
             {receiptData.invoice && <p className="mt-2">Invoice: {receiptData.invoice.invoice_number} • Payment: {paymentDetails(receiptData.invoice.payment_method).mode}</p>}
-            <p className="mt-2">Table #{pad(receiptData.table.table_number)} • Guests: {receiptData.session?.guestName || receiptData.session?.guest_name || "—"}</p><hr className="my-2 border-stone-400" />
+            <p className="mt-2">
+              {(() => {
+                const rcptMeta = getOrderMeta({
+                  orderType: receiptData.table?.order_type || receiptData.session?.order_type || receiptData.invoice?.order_type,
+                  tokenNo: receiptData.table?.token_no || receiptData.session?.token_no || receiptData.invoice?.token_no,
+                  vehicleNo: receiptData.table?.vehicle_no || receiptData.session?.vehicle_no || receiptData.invoice?.vehicle_no,
+                  tableNumber: receiptData.table?.table_number,
+                });
+                return rcptMeta.orderType === "dine_in"
+                  ? `Table #${pad(receiptData.table.table_number)}`
+                  : rcptMeta.receiptLabel;
+              })()} • Guests: {receiptData.session?.guestName || receiptData.session?.guest_name || "—"}
+            </p><hr className="my-2 border-stone-400" />
             {items.map((item, k) => {
               const quantity = Number(item.quantity ?? item.q ?? 0);
               const unitPrice = Number(item.unit_price ?? item.p ?? 0);
@@ -939,6 +1389,106 @@ function App() {
           <button onClick={() => setReceipt(false)} className="mt-3 min-h-[44px] w-full rounded-xl bg-[#1F131B] py-3 font-bold text-white hover:bg-[#6B214F]">Close</button>
         </Modal>);
       })()}
+
+      {voidTarget && (
+        <Modal
+          title={`Void / Cancel Item · Table #${pad(voidTarget?.tableNumber ?? "")}`}
+          onClose={() => { if (!voidBusy) { setVoidTarget(null); setVoidReason(""); setVoidRestock(false); } }}
+        >
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[#E8DCE5] bg-[#FAF6F9] p-3">
+              <p className="font-extrabold text-[#1F131B]">
+                {voidTarget?.item?.q} × {voidTarget?.item?.n}
+                {voidTarget?.item?.portion ? ` (${voidTarget.item.portion})` : ""}
+              </p>
+              <p className="mt-0.5 font-mono text-xs font-bold text-[#6B214F] tabular-nums">
+                Removes {R2(Number(voidTarget?.item?.q ?? 0) * Number(voidTarget?.item?.p ?? 0))} from the running subtotal
+              </p>
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-[#63545E]">Quick reasons</p>
+              <div className="flex flex-wrap gap-2">
+                {VOID_REASON_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setVoidReason(chip);
+                      if (chip === "Kitchen out of stock") setVoidRestock(false);
+                      else if (voidTarget?.isTracked) setVoidRestock(true);
+                    }}
+                    className={`min-h-[36px] rounded-full border px-3 py-1 text-xs font-bold transition ${
+                      voidReason === chip
+                        ? "border-[#6B214F] bg-[#6B214F] text-white"
+                        : "border-[#E8DCE5] bg-white text-[#63545E] hover:border-[#6B214F]"
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="block text-sm font-bold text-[#1F131B]">
+              Reason (required, min 3 characters)
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={voidReason}
+                onChange={(event) => setVoidReason(event.target.value)}
+                placeholder="Explain why this item is being voided…"
+                className="mt-1.5 w-full rounded-xl border border-[#E8DCE5] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#6B214F] focus:ring-2 focus:ring-[#FDF2F8]"
+              />
+            </label>
+            {voidTarget?.isTracked && (
+              <label className="flex items-center gap-2.5 rounded-xl border border-[#D4E4B8] bg-[#F2F7E8] px-3 py-2.5 text-sm font-bold text-[#4D7C0F]">
+                <input
+                  type="checkbox"
+                  checked={voidRestock}
+                  onChange={(event) => setVoidRestock(event.target.checked)}
+                />
+                Restock daily count (+{voidTarget?.item?.q})
+              </label>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={voidBusy}
+                onClick={() => { setVoidTarget(null); setVoidReason(""); setVoidRestock(false); }}
+                className="min-h-[44px] rounded-xl border border-[#E8DCE5] bg-white font-bold text-[#1F131B]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={voidBusy || voidReason.trim().length < 3}
+                onClick={submitVoidItem}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-rose-600 font-extrabold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 size={16} />
+                {voidBusy ? "Voiding…" : "Confirm Void"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      <AnimatePresence>
+        {quickModalOpen && (
+          <QuickOrderModal
+            restaurantSlug={restaurantSlug}
+            menu={menu}
+            gstRate={Number(restaurant.gst_rate) || 5}
+            onClose={() => setQuickModalOpen(false)}
+            onCreated={(result) => {
+              const token = result.session?.token_no || "";
+              const label = result.session?.order_type === "car_dine_in" ? `Car ${token}` : `Parcel ${token}`;
+              setQuickModalOpen(false);
+              setToast(`${label} sent to Kitchen Display!`);
+              refreshTables();
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {toast && <div className="fixed inset-x-0 bottom-20 z-[70] flex justify-center px-4 md:bottom-6 print:hidden"><div className="max-w-md rounded-2xl bg-[#1C1917] px-5 py-3 text-sm font-semibold text-white shadow-2xl">{toast}</div></div>}
     </div>
